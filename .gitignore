@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.DS_Store
+
+# Raw CraftPix source packs (AI/EPS/PNG originals + license files + source zips).
+# Only the exported PNGs actually used at runtime live under src/assets/ and are tracked.
+assets-src/
