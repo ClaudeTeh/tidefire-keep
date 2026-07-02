@@ -1,0 +1,185 @@
+// Headless E2E playtest for Tidefire Keep.
+// Run: npm run e2e   (expects `vite preview` build output; builds are the caller's job —
+// `npm run verify` chains build → e2e). Starts its own preview server on :5199.
+//
+// Contract implemented by the game (src/game):
+//   window.__tidefire = {
+//     phase(): 'boot'|'menu'|'playing'|'won'|'lost'
+//     selectMap(id: string): void                        // from menu
+//     gold(): number; lives(): number
+//     wave(): { current: number, total: number }
+//     enemies(): { kind: string, hp: number }[]          // alive only
+//     towers(): { id: number, kind: string, tier: number }[]
+//     placeTower(kind, col, row): { ok, reason? }
+//     upgradeTower(id): boolean
+//     sellTower(id): void
+//     callNextWave(): void
+//     setSpeed(mult: number): void                       // test may exceed UI's 2x
+//     backToMenu(): void
+//   }
+// HUD DOM test ids: map-<n>, hud-gold, hud-lives, hud-wave, build-fire,
+// build-water, build-slash, call-wave, speed-toggle, pause-toggle, result-banner,
+// retry, back-to-menu
+import { chromium } from 'playwright';
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+
+const PORT = 5199;
+const URL = `http://localhost:${PORT}`;
+const ART = new URL('./artifacts/', import.meta.url).pathname;
+mkdirSync(ART, { recursive: true });
+
+let failures = 0;
+const check = (cond, label) => {
+  if (cond) console.log(`  ok  ${label}`);
+  else { failures++; console.error(`  FAIL ${label}`); }
+};
+
+// ---------- start preview server ----------
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
+  cwd: new URL('..', import.meta.url).pathname,
+  stdio: 'pipe',
+});
+await new Promise((resolve, reject) => {
+  const t = setTimeout(() => reject(new Error('preview server timeout')), 15000);
+  server.stdout.on('data', (d) => { if (String(d).includes('localhost')) { clearTimeout(t); resolve(); } });
+  server.on('exit', (c) => reject(new Error(`preview exited ${c}`)));
+});
+
+const browser = await chromium.launch({ headless: true });
+const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+
+const consoleErrors = [];
+page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+page.on('pageerror', (e) => consoleErrors.push(String(e)));
+
+const tf = (expr) => page.evaluate(`window.__tidefire.${expr}`);
+const waitPhase = async (want, ms = 30000) => {
+  await page.waitForFunction(
+    (w) => window.__tidefire && window.__tidefire.phase() === w, want, { timeout: ms },
+  );
+};
+
+try {
+  // ---------- boot → menu ----------
+  console.log('boot → menu');
+  await page.goto(URL);
+  await page.waitForFunction(() => window.__tidefire !== undefined, { timeout: 20000 });
+  await waitPhase('menu');
+  check(await page.getByTestId('map-1').isVisible(), 'menu shows map 1');
+  check(await page.getByTestId('map-3').isVisible(), 'menu shows map 3');
+  await page.screenshot({ path: ART + '01-menu.png' });
+
+  // ---------- start map 1, HUD present ----------
+  console.log('map 1 start');
+  await page.getByTestId('map-1').click();
+  await waitPhase('playing');
+  for (const id of ['hud-gold', 'hud-lives', 'hud-wave', 'build-fire', 'build-water', 'build-slash', 'call-wave']) {
+    check(await page.getByTestId(id).isVisible(), `HUD has ${id}`);
+  }
+  const gold0 = await tf('gold()');
+  check(gold0 > 0, `starting gold ${gold0}`);
+
+  // ---------- one UI-driven placement (locator-rot guard) ----------
+  console.log('UI-driven tower placement');
+  await page.getByTestId('build-slash').click();
+  const canvas = page.locator('canvas');
+  const box = await canvas.boundingBox();
+  await page.mouse.click(box.x + 5 * 64 + 32, box.y + 4 * 64 + 32); // cell 5,4
+  await page.waitForTimeout(300);
+  const towers1 = await tf('towers()');
+  check(towers1.length === 1 && towers1[0].kind === 'slash', 'slash tower placed via UI click');
+  check(await tf('gold()') < gold0, 'gold deducted');
+
+  // ---------- hook placements: all three kinds ----------
+  const rFire = await tf(`placeTower('fire', 6, 4)`);
+  const rWater = await tf(`placeTower('water', 7, 4)`);
+  check(rFire.ok && rWater.ok, 'fire + water towers placed');
+  check((await tf('towers()')).length === 3, 'three towers active');
+
+  // ---------- invalid placements ----------
+  console.log('placement validation');
+  const rDup = await tf(`placeTower('slash', 6, 4)`);
+  check(rDup.ok === false && rDup.reason === 'occupied', 'occupied rejected');
+  // build a wall down column 10 except one gap, then close the gap
+  const wall = [];
+  for (let row = 0; row < 10; row++) wall.push(await tf(`placeTower('slash', 10, ${row})`));
+  const blockedAttempt = wall.filter((r) => r.ok === false && r.reason === 'would-block-path');
+  check(blockedAttempt.length >= 1, 'full wall rejected with would-block-path');
+  // sell the wall pieces (keep economy sane for the win run)
+  await page.evaluate(() => {
+    const tfh = window.__tidefire;
+    for (const t of tfh.towers()) if (t.kind === 'slash') tfh.sellTower(t.id);
+  });
+  check((await tf('towers()')).filter((t) => t.kind === 'slash').length === 0, 'wall sold off');
+
+  // ---------- upgrade ----------
+  const fireId = (await tf('towers()')).find((t) => t.kind === 'fire').id;
+  check(await tf(`upgradeTower(${fireId})`), 'fire tower upgraded to tier 2');
+
+  // ---------- run to boss wave (5) and win map 1 ----------
+  console.log('running waves to victory (speed 8x)');
+  await tf('setSpeed(8)');
+  // reinforce: a lane of slash + water splash near the outpost approach
+  await page.evaluate(() => {
+    const tfh = window.__tidefire;
+    const spots = [[8, 4], [9, 4], [8, 5], [9, 5], [11, 4], [12, 4]];
+    for (const [c, r] of spots) { tfh.placeTower('slash', c, r); }
+  });
+  let sawBoss = false;
+  let guard = 0;
+  while (guard++ < 400) {
+    const phase = await tf('phase()');
+    if (phase === 'won' || phase === 'lost') break;
+    const enemies = await tf('enemies()');
+    if (enemies.some((e) => e.kind.startsWith('boss-'))) {
+      if (!sawBoss) {
+        sawBoss = true;
+        await page.screenshot({ path: ART + '02-boss-wave.png' });
+      }
+    }
+    const wave = await tf('wave()');
+    if (wave.current === 0 || (enemies.length === 0 && phase === 'playing')) {
+      await page.evaluate(() => window.__tidefire.callNextWave());
+    }
+    // opportunistic upgrades with spare gold
+    await page.evaluate(() => {
+      const tfh = window.__tidefire;
+      if (tfh.gold() > 120) { const t = tfh.towers()[0]; if (t) tfh.upgradeTower(t.id); }
+    });
+    await page.waitForTimeout(500);
+  }
+  check(sawBoss, 'boss appeared on a 5th wave');
+  check((await tf('phase()')) === 'won', `map 1 won (phase=${await tf('phase()')})`);
+  await page.screenshot({ path: ART + '03-victory.png' });
+  check(await page.getByTestId('result-banner').isVisible(), 'result banner shown');
+
+  // ---------- lose flow: no towers on map 2 ----------
+  console.log('lose flow (no towers)');
+  await page.getByTestId('back-to-menu').click();
+  await waitPhase('menu');
+  await page.getByTestId('map-2').click();
+  await waitPhase('playing');
+  await tf('setSpeed(8)');
+  guard = 0;
+  while (guard++ < 240 && (await tf('phase()')) === 'playing') {
+    const enemies = await tf('enemies()');
+    if (enemies.length === 0) await page.evaluate(() => window.__tidefire.callNextWave());
+    await page.waitForTimeout(500);
+  }
+  check((await tf('phase()')) === 'lost', 'undefended map 2 is lost');
+  await page.screenshot({ path: ART + '04-defeat.png' });
+
+  // ---------- console noise ----------
+  check(consoleErrors.length === 0, `zero console/page errors${consoleErrors.length ? ':\n    ' + consoleErrors.slice(0, 5).join('\n    ') : ''}`);
+} catch (err) {
+  failures++;
+  console.error('HARNESS ERROR:', err.message);
+  await page.screenshot({ path: ART + 'error.png' }).catch(() => {});
+} finally {
+  await browser.close();
+  server.kill();
+}
+
+if (failures > 0) { console.error(`\nPLAYTEST FAIL — ${failures} failure(s)`); process.exit(1); }
+console.log('\nPLAYTEST PASS');

@@ -1,0 +1,196 @@
+// Map layouts and wave tables. Config only — no game logic.
+// Grid: 20 cols x 10 rows. Spawn on the left edge, outpost on the right edge.
+// Boss every 5th wave, cycling giant -> viking -> caveman within each map.
+
+import type { MapDef, WaveDef, EnemyKind } from '../core/types';
+
+function w(budget: number, spawnIntervalMs: number, clearBonus: number, boss?: EnemyKind): WaveDef {
+  return boss ? { budget, spawnIntervalMs, clearBonus, boss } : { budget, spawnIntervalMs, clearBonus };
+}
+
+export const MAP_SWAMP: MapDef = {
+  id: 'swamp',
+  name: 'Mire of the Keep',
+  cols: 20,
+  rows: 10,
+  theme: 'swamp',
+  spawn: { col: 0, row: 4 },
+  outpost: { col: 19, row: 5 },
+  blocked: [
+    // pond
+    { col: 5, row: 2 },
+    { col: 6, row: 2 },
+    { col: 5, row: 3 },
+    { col: 6, row: 3 },
+    // second pond
+    { col: 12, row: 6 },
+    { col: 13, row: 6 },
+    { col: 13, row: 7 },
+    // scattered boulders / growth
+    { col: 9, row: 0 },
+    { col: 9, row: 9 },
+    { col: 3, row: 7 },
+  ],
+  decor: [
+    { key: 'water-plant.png', cell: { col: 5, row: 2 } },
+    { key: 'water-plant.png', cell: { col: 6, row: 3 } },
+    { key: 'rafflesia.png', cell: { col: 5, row: 3 } },
+    { key: 'bush.png', cell: { col: 6, row: 2 } },
+    { key: 'water-plant.png', cell: { col: 12, row: 6 } },
+    { key: 'shrub.png', cell: { col: 13, row: 6 } },
+    { key: 'water-plant.png', cell: { col: 13, row: 7 } },
+    { key: 'boulder.png', cell: { col: 9, row: 0 } },
+    { key: 'boulder.png', cell: { col: 9, row: 9 } },
+    { key: 'bush.png', cell: { col: 3, row: 7 } },
+  ],
+  startingGold: 150,
+  startingLives: 20,
+  waves: [
+    w(10, 900, 20),
+    w(14, 900, 22),
+    w(18, 850, 24),
+    w(22, 850, 26),
+    w(18, 800, 40, 'boss-giant'),
+    w(28, 800, 30),
+    w(34, 750, 32),
+    w(40, 750, 34),
+    w(46, 700, 36),
+    w(36, 700, 60, 'boss-viking'),
+  ],
+  groundSeed: 101,
+};
+
+export const MAP_ROCKY: MapDef = {
+  id: 'rocky',
+  name: 'Rocky Approach',
+  cols: 20,
+  rows: 10,
+  theme: 'rocky',
+  spawn: { col: 0, row: 5 },
+  outpost: { col: 19, row: 4 },
+  blocked: [
+    // northern ridge
+    { col: 7, row: 0 },
+    { col: 7, row: 1 },
+    { col: 7, row: 2 },
+    { col: 7, row: 3 },
+    // southern ridge
+    { col: 12, row: 6 },
+    { col: 12, row: 7 },
+    { col: 12, row: 8 },
+    { col: 12, row: 9 },
+    // scattered rocks
+    { col: 4, row: 7 },
+    { col: 4, row: 8 },
+    { col: 16, row: 2 },
+    { col: 16, row: 3 },
+    { col: 10, row: 5 },
+  ],
+  decor: [
+    { key: 'rock.png', cell: { col: 7, row: 0 } },
+    { key: 'boulder.png', cell: { col: 7, row: 1 } },
+    { key: 'rock.png', cell: { col: 7, row: 2 } },
+    { key: 'mushrooms.png', cell: { col: 7, row: 3 } },
+    { key: 'boulder.png', cell: { col: 12, row: 6 } },
+    { key: 'rock.png', cell: { col: 12, row: 7 } },
+    { key: 'dragon-bones.png', cell: { col: 12, row: 8 } },
+    { key: 'rock.png', cell: { col: 12, row: 9 } },
+    { key: 'rock.png', cell: { col: 4, row: 7 } },
+    { key: 'mushrooms.png', cell: { col: 4, row: 8 } },
+    { key: 'rocky-cave.png', cell: { col: 16, row: 2 } },
+    { key: 'danger-sign.png', cell: { col: 16, row: 3 } },
+    { key: 'boulder.png', cell: { col: 10, row: 5 } },
+  ],
+  startingGold: 140,
+  startingLives: 18,
+  waves: [
+    w(14, 900, 22),
+    w(18, 850, 24),
+    w(24, 850, 26),
+    w(30, 800, 28),
+    w(24, 800, 45, 'boss-giant'),
+    w(36, 750, 32),
+    w(42, 750, 34),
+    w(48, 700, 36),
+    w(54, 700, 38),
+    w(44, 650, 65, 'boss-viking'),
+    w(62, 650, 42),
+    w(72, 600, 46),
+  ],
+  groundSeed: 202,
+};
+
+export const MAP_CAVE: MapDef = {
+  id: 'cave',
+  name: 'Cave Depths',
+  cols: 20,
+  rows: 10,
+  theme: 'cave',
+  spawn: { col: 0, row: 4 },
+  outpost: { col: 19, row: 4 },
+  blocked: [
+    // first stalagmite wall (gap at rows 4-5)
+    { col: 5, row: 0 },
+    { col: 5, row: 1 },
+    { col: 5, row: 2 },
+    { col: 5, row: 3 },
+    { col: 5, row: 6 },
+    { col: 5, row: 7 },
+    { col: 5, row: 8 },
+    { col: 5, row: 9 },
+    // second stalagmite wall (gap at rows 4-5)
+    { col: 14, row: 0 },
+    { col: 14, row: 1 },
+    { col: 14, row: 2 },
+    { col: 14, row: 3 },
+    { col: 14, row: 6 },
+    { col: 14, row: 7 },
+    { col: 14, row: 8 },
+    { col: 14, row: 9 },
+    // crystal growths mid-cavern
+    { col: 10, row: 2 },
+    { col: 10, row: 7 },
+  ],
+  decor: [
+    { key: 'crystal-1.png', cell: { col: 5, row: 0 } },
+    { key: 'rock.png', cell: { col: 5, row: 1 } },
+    { key: 'crystal-2.png', cell: { col: 5, row: 2 } },
+    { key: 'rock.png', cell: { col: 5, row: 3 } },
+    { key: 'statue.png', cell: { col: 5, row: 6 } },
+    { key: 'rock.png', cell: { col: 5, row: 7 } },
+    { key: 'crystal-1.png', cell: { col: 5, row: 8 } },
+    { key: 'bonfire.png', cell: { col: 5, row: 9 } },
+    { key: 'crystal-2.png', cell: { col: 14, row: 0 } },
+    { key: 'rock.png', cell: { col: 14, row: 1 } },
+    { key: 'magic-circle.png', cell: { col: 14, row: 2 } },
+    { key: 'crystal-1.png', cell: { col: 14, row: 3 } },
+    { key: 'rock.png', cell: { col: 14, row: 6 } },
+    { key: 'dragon-bones.png', cell: { col: 14, row: 7 } },
+    { key: 'crystal-2.png', cell: { col: 14, row: 8 } },
+    { key: 'danger-sign.png', cell: { col: 14, row: 9 } },
+    { key: 'crystal-1.png', cell: { col: 10, row: 2 } },
+    { key: 'crystal-2.png', cell: { col: 10, row: 7 } },
+  ],
+  startingGold: 130,
+  startingLives: 15,
+  waves: [
+    w(16, 900, 24),
+    w(22, 850, 26),
+    w(28, 850, 28),
+    w(34, 800, 30),
+    w(28, 800, 50, 'boss-giant'),
+    w(42, 750, 34),
+    w(48, 750, 36),
+    w(54, 700, 38),
+    w(60, 700, 40),
+    w(50, 650, 70, 'boss-viking'),
+    w(68, 650, 44),
+    w(76, 600, 46),
+    w(84, 600, 48),
+    w(92, 550, 50),
+    w(72, 550, 100, 'boss-caveman'),
+  ],
+  groundSeed: 303,
+};
+
+export const MAPS: MapDef[] = [MAP_SWAMP, MAP_ROCKY, MAP_CAVE];
