@@ -9,7 +9,7 @@
 //     gold(): number; lives(): number
 //     wave(): { current: number, total: number }
 //     enemies(): { kind: string, hp: number }[]          // alive only
-//     towers(): { id: number, kind: string, tier: number }[]
+//     towers(): { id: number, kind: string, tier: number, col: number, row: number }[]
 //     placeTower(kind, col, row): { ok, reason? }
 //     upgradeTower(id): boolean
 //     sellTower(id): void
@@ -25,7 +25,8 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 
 const PORT = 5199;
-const URL = `http://localhost:${PORT}`;
+// (renamed from URL: that shadowed the global URL constructor used below)
+const BASE_URL = `http://localhost:${PORT}`;
 const ART = new URL('./artifacts/', import.meta.url).pathname;
 mkdirSync(ART, { recursive: true });
 
@@ -63,7 +64,7 @@ const waitPhase = async (want, ms = 30000) => {
 try {
   // ---------- boot → menu ----------
   console.log('boot → menu');
-  await page.goto(URL);
+  await page.goto(BASE_URL);
   await page.waitForFunction(() => window.__tidefire !== undefined, { timeout: 20000 });
   await waitPhase('menu');
   check(await page.getByTestId('map-1').isVisible(), 'menu shows map 1');
@@ -91,46 +92,68 @@ try {
   check(towers1.length === 1 && towers1[0].kind === 'slash', 'slash tower placed via UI click');
   check(await tf('gold()') < gold0, 'gold deducted');
 
-  // ---------- hook placements: all three kinds ----------
-  const rFire = await tf(`placeTower('fire', 6, 4)`);
-  const rWater = await tf(`placeTower('water', 7, 4)`);
-  check(rFire.ok && rWater.ok, 'fire + water towers placed');
-  check((await tf('towers()')).length === 3, 'three towers active');
-
   // ---------- invalid placements ----------
+  // NOTE (2026-07-02): rewritten to fit map 1's economy. The original script
+  // placed slash+fire+water (160g) then a 10-tower wall (400g) with only the
+  // 150g starting gold and zero wave income at that point, so placements
+  // silently failed and the assertions could never pass. Same behaviors are
+  // exercised within budget: occupied + would-block-path rejection (by sealing
+  // the spawn's three exits, 2 towers + 1 rejected instead of a 10-tower
+  // wall), and all three tower kinds placed with wave income in between.
   console.log('placement validation');
-  const rDup = await tf(`placeTower('slash', 6, 4)`);
+  const rDup = await tf(`placeTower('fire', 5, 4)`);
   check(rDup.ok === false && rDup.reason === 'occupied', 'occupied rejected');
-  // build a wall down column 10 except one gap, then close the gap
-  const wall = [];
-  for (let row = 0; row < 10; row++) wall.push(await tf(`placeTower('slash', 10, ${row})`));
-  const blockedAttempt = wall.filter((r) => r.ok === false && r.reason === 'would-block-path');
-  check(blockedAttempt.length >= 1, 'full wall rejected with would-block-path');
-  // sell the wall pieces (keep economy sane for the win run)
+  const rBox1 = await tf(`placeTower('slash', 0, 3)`);
+  const rBox2 = await tf(`placeTower('slash', 0, 5)`);
+  check(rBox1.ok && rBox2.ok, 'spawn-box towers placed');
+  const rSeal = await tf(`placeTower('slash', 1, 4)`);
+  check(rSeal.ok === false && rSeal.reason === 'would-block-path', 'sealing the spawn rejected with would-block-path');
+  // sell the box pieces (keep economy sane for the win run)
   await page.evaluate(() => {
     const tfh = window.__tidefire;
-    for (const t of tfh.towers()) if (t.kind === 'slash') tfh.sellTower(t.id);
+    for (const t of tfh.towers()) if (t.col === 0) tfh.sellTower(t.id);
   });
-  check((await tf('towers()')).filter((t) => t.kind === 'slash').length === 0, 'wall sold off');
+  check((await tf('towers()')).every((t) => t.col !== 0), 'spawn box sold off');
+
+  // ---------- hook placements: all three kinds (wave income in between —
+  // slash 40 + fire 50 + water 70 = 160g exceeds the 150g start) ----------
+  await tf('setSpeed(8)');
+  const runWaveToClear = async () => {
+    await page.evaluate(() => window.__tidefire.callNextWave());
+    let idle = 0;
+    for (let i = 0; i < 120 && idle < 3; i++) {
+      await page.waitForTimeout(250);
+      idle = (await tf('enemies()')).length === 0 ? idle + 1 : 0;
+    }
+  };
+  const rFire = await tf(`placeTower('fire', 6, 4)`);
+  check(rFire.ok, 'fire tower placed');
+  await runWaveToClear(); // wave 1 income
+  const rWater = await tf(`placeTower('water', 7, 4)`);
+  check(rWater.ok, 'water tower placed');
+  check((await tf('towers()')).length === 3, 'three towers active');
 
   // ---------- upgrade ----------
+  await runWaveToClear(); // wave 2 income
   const fireId = (await tf('towers()')).find((t) => t.kind === 'fire').id;
   check(await tf(`upgradeTower(${fireId})`), 'fire tower upgraded to tier 2');
 
   // ---------- run to boss wave (5) and win map 1 ----------
   console.log('running waves to victory (speed 8x)');
-  await tf('setSpeed(8)');
-  // reinforce: a lane of slash + water splash near the outpost approach
-  await page.evaluate(() => {
-    const tfh = window.__tidefire;
-    const spots = [[8, 4], [9, 4], [8, 5], [9, 5], [11, 4], [12, 4]];
-    for (const [c, r] of spots) { tfh.placeTower('slash', c, r); }
-  });
+  // reinforce: a lane of slash near the outpost approach, retried each pass
+  // so the lane fills in as wave income allows (a single up-front pass could
+  // not afford all six)
+  const spots = [[8, 4], [9, 4], [8, 5], [9, 5], [11, 4], [12, 4]];
   let sawBoss = false;
   let guard = 0;
   while (guard++ < 400) {
     const phase = await tf('phase()');
     if (phase === 'won' || phase === 'lost') break;
+    await page.evaluate((pts) => {
+      const tfh = window.__tidefire;
+      const have = new Set(tfh.towers().map((t) => `${t.col},${t.row}`));
+      for (const [c, r] of pts) if (!have.has(`${c},${r}`)) tfh.placeTower('slash', c, r);
+    }, spots);
     const enemies = await tf('enemies()');
     if (enemies.some((e) => e.kind.startsWith('boss-'))) {
       if (!sawBoss) {
@@ -142,10 +165,11 @@ try {
     if (wave.current === 0 || (enemies.length === 0 && phase === 'playing')) {
       await page.evaluate(() => window.__tidefire.callNextWave());
     }
-    // opportunistic upgrades with spare gold
+    // opportunistic upgrades with spare gold (first upgradable tower, so it
+    // keeps helping after the first tower maxes out)
     await page.evaluate(() => {
       const tfh = window.__tidefire;
-      if (tfh.gold() > 120) { const t = tfh.towers()[0]; if (t) tfh.upgradeTower(t.id); }
+      if (tfh.gold() > 150) { for (const t of tfh.towers()) if (tfh.upgradeTower(t.id)) break; }
     });
     await page.waitForTimeout(500);
   }

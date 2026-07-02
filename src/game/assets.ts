@@ -1,0 +1,79 @@
+// Asset manifest: texture/animation key helpers plus the frame counts of every
+// sequence under public/assets. BootScene loads exactly this list.
+
+import type { EnemyKind, TowerKind } from '../core/types';
+import { MAPS } from '../config/maps';
+
+export const ENEMY_KINDS: EnemyKind[] = [
+  'goblin-male',
+  'goblin-female',
+  'goblin-chief',
+  'boss-giant',
+  'boss-viking',
+  'boss-caveman',
+];
+
+export const WALK_DIRS = ['down', 'up', 'left', 'right'] as const;
+export type WalkDir = (typeof WALK_DIRS)[number];
+export const WALK_FRAMES = 10;
+export const DIE_FRAMES = 5;
+
+/** vfx/<name>_<NN>.png frame counts. */
+export const VFX_FRAMES: Record<string, number> = {
+  'fire-arrow': 8,
+  'fire-ball': 8,
+  'fire-spell': 8,
+  'water-arrow': 8,
+  'water-ball': 12,
+  'water-spell': 8,
+  burn: 9,
+  splash: 9,
+  'slash-1': 10,
+  'slash-2': 7,
+  'slash-3': 6,
+};
+
+/** One-shot vfx; everything else loops (projectile flight anims). */
+export const VFX_ONESHOT = new Set(['burn', 'splash', 'slash-1', 'slash-2', 'slash-3']);
+
+export const GROUND_TILES = [
+  'ground-01',
+  'ground-02',
+  'ground-03',
+  'ground-05',
+  'ground-09',
+  'ground-13',
+  'ground-21',
+  'ground-33',
+  'ground-45',
+];
+
+export const TOWER_KINDS: TowerKind[] = ['fire', 'water', 'slash'];
+
+/** Projectile flight animation per tower kind and tier (1-3). */
+export const PROJECTILE_ANIM: Record<'fire' | 'water', [string, string, string]> = {
+  fire: ['fire-arrow', 'fire-ball', 'fire-spell'],
+  water: ['water-arrow', 'water-ball', 'water-spell'],
+};
+
+/** Slash impact animation by tier (1-3). */
+export const SLASH_ANIM: [string, string, string] = ['slash-1', 'slash-2', 'slash-3'];
+
+/** Every prop file any map references, plus the two landmark props. */
+export function allPropFiles(): string[] {
+  const files = new Set<string>(['house.png', 'cave-entrance.png']);
+  for (const map of MAPS) for (const d of map.decor) files.add(d.key);
+  return [...files];
+}
+
+export const pad2 = (n: number): string => String(n).padStart(2, '0');
+
+export const groundKey = (name: string): string => `ground:${name}`;
+export const propKey = (file: string): string => `prop:${file}`;
+export const iconKey = (kind: TowerKind): string => `icon:${kind}`;
+export const enemyFrameKey = (kind: EnemyKind, anim: string, i: number): string =>
+  `en:${kind}:${anim}:${i}`;
+export const vfxFrameKey = (name: string, i: number): string => `vfx:${name}:${i}`;
+
+export const enemyAnimKey = (kind: EnemyKind, anim: string): string => `${kind}-${anim}`;
+export const vfxAnimKey = (name: string): string => `vfx-${name}`;

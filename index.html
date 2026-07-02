@@ -5,13 +5,165 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Tidefire Keep</title>
     <style>
-      html, body { margin: 0; padding: 0; background: #0d1117; height: 100%; }
-      #game { display: flex; justify-content: center; align-items: center; height: 100%; }
-      canvas { image-rendering: auto; }
+      :root {
+        --panel: #131a24;
+        --panel-edge: #2a3547;
+        --ink: #c9d4e3;
+        --ink-dim: #7d8aa0;
+        --gold: #e3b855;
+        --danger: #e06552;
+        --accent: #4fa3c7;
+      }
+      html, body { margin: 0; padding: 0; background: #0d1117; height: 100%; color: var(--ink); }
+      body { font-family: Georgia, 'Times New Roman', serif; }
+      #app { width: 1280px; margin: 0 auto; display: flex; flex-direction: column; min-height: 100%; justify-content: center; }
+      .hidden { display: none !important; }
+
+      .hud-bar {
+        background: linear-gradient(180deg, #17202e 0%, var(--panel) 100%);
+        border: 1px solid var(--panel-edge);
+        display: flex; align-items: center; gap: 16px;
+        padding: 8px 14px; box-sizing: border-box;
+      }
+      #hud-top { border-bottom: none; border-radius: 8px 8px 0 0; min-height: 52px; }
+      #hud-bottom { border-top: none; border-radius: 0 0 8px 8px; min-height: 76px; }
+
+      .stat { display: inline-flex; align-items: baseline; gap: 6px; margin-right: 18px; }
+      .stat-label { color: var(--ink-dim); font-size: 12px; text-transform: uppercase; letter-spacing: 2px; }
+      .stat-value { font-size: 20px; font-weight: bold; min-width: 44px; }
+      #hud-gold { color: var(--gold); }
+      #hud-lives { color: #79c77a; }
+      #hud-wave { color: var(--ink); }
+      @keyframes bump-up { 0% { text-shadow: 0 0 12px currentColor; transform: scale(1.25); } 100% { text-shadow: none; transform: scale(1); } }
+      @keyframes bump-down { 0% { color: var(--danger); transform: scale(1.25); } 100% { transform: scale(1); } }
+      .stat-value { display: inline-block; }
+      .stat-value.bump-up { animation: bump-up 0.45s ease-out; }
+      .stat-value.bump-down { animation: bump-down 0.45s ease-out; }
+
+      #wave-preview { flex: 1; text-align: center; font-size: 13px; color: var(--ink-dim); }
+      #wave-preview .chip {
+        display: inline-block; margin: 0 3px; padding: 2px 8px; border-radius: 10px;
+        background: #1d2735; border: 1px solid var(--panel-edge); color: var(--ink); font-size: 12px;
+      }
+      #wave-preview .chip.boss { border-color: #8a4a2a; color: #f0a35e; font-weight: bold; }
+
+      button {
+        font-family: inherit; color: var(--ink); background: #1d2735;
+        border: 1px solid var(--panel-edge); border-radius: 6px;
+        padding: 7px 14px; font-size: 14px; cursor: pointer;
+        transition: background 0.12s, border-color 0.12s, transform 0.05s;
+      }
+      button:hover { background: #263349; border-color: #3d4d68; }
+      button:active { transform: translateY(1px); }
+      button:disabled { opacity: 0.45; cursor: default; }
+      button.primary { border-color: #7a6023; background: #2b2415; color: var(--gold); }
+      button.primary:hover { background: #3a3018; }
+
+      .build-btn {
+        display: inline-flex; flex-direction: column; align-items: center; gap: 2px;
+        min-width: 86px; padding: 6px 10px;
+      }
+      .build-btn img { width: 28px; height: 28px; image-rendering: auto; }
+      .build-btn .bname { font-size: 13px; }
+      .build-btn .bcost { font-size: 12px; color: var(--gold); }
+      .build-btn.active { border-color: var(--gold); background: #2b2415; box-shadow: 0 0 8px rgba(227, 184, 85, 0.35); }
+
+      #tower-panel {
+        margin-left: auto; display: flex; align-items: center; gap: 10px;
+        border-left: 1px solid var(--panel-edge); padding-left: 14px;
+      }
+      #tower-panel .tp-title { font-size: 14px; color: var(--gold); }
+      #tower-panel .tp-tier { font-size: 12px; color: var(--ink-dim); }
+
+      #stage { position: relative; width: 1280px; height: 640px; }
+      #game { width: 1280px; height: 640px; }
+      #game canvas { display: block; }
+
+      .overlay {
+        position: absolute; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 18px;
+        background: rgba(8, 11, 17, 0.82); z-index: 10;
+      }
+      #menu-panel h1 {
+        font-size: 52px; margin: 0; color: var(--gold); letter-spacing: 6px;
+        text-shadow: 0 2px 18px rgba(227, 184, 85, 0.25);
+      }
+      #menu-panel .tagline { color: var(--ink-dim); margin: 0 0 22px; font-style: italic; }
+      .map-btn {
+        width: 380px; padding: 14px 18px; font-size: 17px; text-align: left;
+        display: flex; justify-content: space-between; align-items: baseline;
+      }
+      .map-btn .map-sub { font-size: 12px; color: var(--ink-dim); }
+      .map-btn:hover .map-sub { color: var(--ink); }
+
+      #result-banner { font-size: 46px; letter-spacing: 4px; }
+      #result-banner.win { color: var(--gold); text-shadow: 0 0 24px rgba(227, 184, 85, 0.4); }
+      #result-banner.lose { color: var(--danger); text-shadow: 0 0 24px rgba(224, 101, 82, 0.35); }
+      #result-sub { color: var(--ink-dim); font-size: 15px; margin-top: -10px; }
+      .result-actions { display: flex; gap: 14px; }
+      .result-actions button { font-size: 16px; padding: 10px 22px; }
+
+      #toast {
+        position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+        background: rgba(30, 18, 16, 0.92); border: 1px solid #6e3a30; color: #f0b3a6;
+        padding: 8px 18px; border-radius: 6px; font-size: 14px; z-index: 20;
+        pointer-events: none;
+      }
+      #boot-error {
+        position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 10px;
+        background: #150d0d; color: #f0b3a6; font-size: 15px; padding: 30px; box-sizing: border-box;
+      }
+      #boot-error h2 { color: var(--danger); margin: 0; }
+      #boot-error pre { font-size: 12px; color: var(--ink-dim); max-height: 300px; overflow: auto; }
     </style>
   </head>
   <body>
-    <div id="game"></div>
+    <div id="app">
+      <div id="hud-top" class="hud-bar hidden">
+        <div class="hud-stats">
+          <span class="stat"><span class="stat-label">Gold</span><span class="stat-value" id="hud-gold" data-testid="hud-gold">0</span></span>
+          <span class="stat"><span class="stat-label">Lives</span><span class="stat-value" id="hud-lives" data-testid="hud-lives">0</span></span>
+          <span class="stat"><span class="stat-label">Wave</span><span class="stat-value" id="hud-wave" data-testid="hud-wave">0/0</span></span>
+        </div>
+        <div id="wave-preview"></div>
+        <div class="hud-actions">
+          <button id="call-wave" data-testid="call-wave" class="primary">Call Wave</button>
+          <button id="speed-toggle" data-testid="speed-toggle">Speed 1&times;</button>
+          <button id="pause-toggle" data-testid="pause-toggle">Pause</button>
+        </div>
+      </div>
+      <div id="stage">
+        <div id="game"></div>
+        <div id="menu-panel" class="overlay hidden">
+          <h1>Tidefire Keep</h1>
+          <p class="tagline">Hold the outpost against the goblin tide</p>
+          <div id="map-buttons"></div>
+        </div>
+        <div id="result-overlay" class="overlay hidden">
+          <div id="result-banner" data-testid="result-banner"></div>
+          <div id="result-sub"></div>
+          <div class="result-actions">
+            <button id="retry" data-testid="retry" class="primary">Retry</button>
+            <button id="back-to-menu" data-testid="back-to-menu">Back to Menu</button>
+          </div>
+        </div>
+        <div id="toast" class="hidden"></div>
+        <div id="boot-error" class="hidden"></div>
+      </div>
+      <div id="hud-bottom" class="hud-bar hidden">
+        <div id="build-buttons"></div>
+        <div id="tower-panel" class="hidden">
+          <div>
+            <div class="tp-title" id="tp-name"></div>
+            <div class="tp-tier" id="tp-tier"></div>
+          </div>
+          <button id="upgrade-tower" data-testid="upgrade-tower"></button>
+          <button id="sell-tower" data-testid="sell-tower"></button>
+          <button id="priority-toggle" data-testid="priority-toggle"></button>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

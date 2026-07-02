@@ -1,0 +1,265 @@
+// DOM HUD controller. All interactive chrome lives in index.html's skeleton;
+// this module fills it, wires callbacks, and swaps sections per phase.
+// Text updates are diffed so the 100ms refresh loop never churns the DOM.
+
+import type { EnemyKind, TargetPriority, TowerKind } from '../core/types';
+import { TOWERS } from '../config/towers';
+import { TOWER_KINDS } from './assets';
+
+const ENEMY_SHORT: Record<EnemyKind, string> = {
+  'goblin-male': 'Grunt',
+  'goblin-female': 'Skirmisher',
+  'goblin-chief': 'Chief',
+  'boss-giant': 'Giant Goblin',
+  'boss-viking': 'Viking Leader',
+  'boss-caveman': 'Caveman Boss',
+};
+
+const PRIORITY_LABEL: Record<TargetPriority, string> = {
+  first: 'First',
+  last: 'Last',
+  strongest: 'Strongest',
+};
+
+export interface GameHudCallbacks {
+  onBuild(kind: TowerKind): void;
+  onCallWave(): void;
+  onToggleSpeed(): void;
+  onTogglePause(): void;
+  onUpgrade(): void;
+  onSell(): void;
+  onPriority(): void;
+  onRetry(): void;
+  onMenu(): void;
+}
+
+export interface HudStats {
+  gold: number;
+  lives: number;
+  waveCurrent: number;
+  waveTotal: number;
+  preview: EnemyKind[] | null;
+  speedLabel: string;
+  paused: boolean;
+  canCallWave: boolean;
+}
+
+export interface SelectionInfo {
+  name: string;
+  kind: TowerKind;
+  tier: number;
+  upgradeCost: number | null;
+  affordable: boolean;
+  refund: number;
+  priority: TargetPriority;
+}
+
+function el<T extends HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`HUD element #${id} missing`);
+  return node as T;
+}
+
+function setText(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function bumpOnChange(node: HTMLElement, next: number, prev: number | null): void {
+  if (prev === null || next === prev) return;
+  const cls = next > prev ? 'bump-up' : 'bump-down';
+  node.classList.remove('bump-up', 'bump-down');
+  // restart the CSS animation
+  void node.offsetWidth;
+  node.classList.add(cls);
+}
+
+class Hud {
+  private lastGold: number | null = null;
+  private lastLives: number | null = null;
+  private lastPreviewText = '';
+  private toastTimer: number | null = null;
+  private activeBuild: TowerKind | null = null;
+  private buildButtonsBuilt = false;
+
+  private show(id: string, visible: boolean): void {
+    el(id).classList.toggle('hidden', !visible);
+  }
+
+  // ---- menu ----
+
+  showMenu(maps: { id: string; name: string; theme: string; waves: number }[], onSelect: (id: string) => void): void {
+    this.show('hud-top', false);
+    this.show('hud-bottom', false);
+    this.show('result-overlay', false);
+    this.show('menu-panel', true);
+    const holder = el('map-buttons');
+    holder.replaceChildren();
+    maps.forEach((m, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'map-btn';
+      btn.dataset.testid = `map-${i + 1}`;
+      btn.innerHTML = `<span>${m.name}</span><span class="map-sub">${m.theme} &middot; ${m.waves} waves</span>`;
+      btn.onclick = () => onSelect(m.id);
+      holder.appendChild(btn);
+    });
+  }
+
+  // ---- in-game ----
+
+  showGame(cb: GameHudCallbacks): void {
+    this.show('menu-panel', false);
+    this.show('result-overlay', false);
+    this.show('hud-top', true);
+    this.show('hud-bottom', true);
+    this.setSelection(null);
+    this.setBuildActive(null);
+    this.lastGold = null;
+    this.lastLives = null;
+    this.lastPreviewText = '';
+
+    if (!this.buildButtonsBuilt) {
+      this.buildButtonsBuilt = true;
+      const holder = el('build-buttons');
+      for (const kind of TOWER_KINDS) {
+        const def = TOWERS[kind];
+        const btn = document.createElement('button');
+        btn.className = 'build-btn';
+        btn.id = `build-${kind}`;
+        btn.dataset.testid = `build-${kind}`;
+        btn.innerHTML =
+          `<img src="assets/icons/${kind}.png" alt="" />` +
+          `<span class="bname">${def.name}</span>` +
+          `<span class="bcost">${def.tiers[0].cost}g</span>`;
+        holder.appendChild(btn);
+      }
+    }
+    for (const kind of TOWER_KINDS) {
+      el(`build-${kind}`).onclick = () => cb.onBuild(kind);
+    }
+    el('call-wave').onclick = () => cb.onCallWave();
+    el('speed-toggle').onclick = () => cb.onToggleSpeed();
+    el('pause-toggle').onclick = () => cb.onTogglePause();
+    el('upgrade-tower').onclick = () => cb.onUpgrade();
+    el('sell-tower').onclick = () => cb.onSell();
+    el('priority-toggle').onclick = () => cb.onPriority();
+    el('retry').onclick = () => cb.onRetry();
+    el('back-to-menu').onclick = () => cb.onMenu();
+  }
+
+  setBuildActive(kind: TowerKind | null): void {
+    if (this.activeBuild === kind) return;
+    this.activeBuild = kind;
+    for (const k of TOWER_KINDS) {
+      el(`build-${k}`).classList.toggle('active', k === kind);
+    }
+  }
+
+  setStats(s: HudStats): void {
+    const gold = el('hud-gold');
+    const lives = el('hud-lives');
+    bumpOnChange(gold, s.gold, this.lastGold);
+    bumpOnChange(lives, s.lives, this.lastLives);
+    setText(gold, String(s.gold));
+    setText(lives, String(s.lives));
+    this.lastGold = s.gold;
+    this.lastLives = s.lives;
+    setText(el('hud-wave'), `${s.waveCurrent}/${s.waveTotal}`);
+
+    const speedBtn = el('speed-toggle');
+    setText(speedBtn, `Speed ${s.speedLabel}`);
+    setText(el('pause-toggle'), s.paused ? 'Resume' : 'Pause');
+
+    const callBtn = el<HTMLButtonElement>('call-wave');
+    callBtn.disabled = !s.canCallWave;
+    setText(callBtn, s.waveCurrent === 0 ? 'Start Wave' : 'Call Wave');
+
+    this.setPreview(s.preview);
+  }
+
+  private setPreview(preview: EnemyKind[] | null): void {
+    const holder = el('wave-preview');
+    if (!preview) {
+      if (this.lastPreviewText !== 'final') {
+        this.lastPreviewText = 'final';
+        holder.replaceChildren(document.createTextNode('Final wave — hold the line!'));
+      }
+      return;
+    }
+    const counts = new Map<EnemyKind, number>();
+    for (const k of preview) counts.set(k, (counts.get(k) ?? 0) + 1);
+    const signature = [...counts.entries()].map(([k, n]) => `${k}:${n}`).join(',');
+    if (signature === this.lastPreviewText) return;
+    this.lastPreviewText = signature;
+    holder.replaceChildren(document.createTextNode('Next: '));
+    for (const [kind, n] of counts) {
+      const chip = document.createElement('span');
+      chip.className = kind.startsWith('boss-') ? 'chip boss' : 'chip';
+      chip.textContent = `${n}× ${ENEMY_SHORT[kind]}`;
+      holder.appendChild(chip);
+    }
+  }
+
+  setSelection(info: SelectionInfo | null): void {
+    const panel = el('tower-panel');
+    if (!info) {
+      panel.classList.add('hidden');
+      return;
+    }
+    panel.classList.remove('hidden');
+    setText(el('tp-name'), info.name);
+    setText(el('tp-tier'), `Tier ${info.tier} / 3`);
+    const up = el<HTMLButtonElement>('upgrade-tower');
+    if (info.upgradeCost === null) {
+      setText(up, 'Max Tier');
+      up.disabled = true;
+    } else {
+      setText(up, `Upgrade (${info.upgradeCost}g)`);
+      up.disabled = !info.affordable;
+    }
+    setText(el('sell-tower'), `Sell (+${info.refund}g)`);
+    setText(el('priority-toggle'), `Target: ${PRIORITY_LABEL[info.priority]}`);
+  }
+
+  // ---- overlays ----
+
+  showResult(won: boolean, mapName: string, wave: number, total: number): void {
+    const banner = el('result-banner');
+    banner.textContent = won ? 'Victory!' : 'Defeat';
+    banner.classList.toggle('win', won);
+    banner.classList.toggle('lose', !won);
+    setText(
+      el('result-sub'),
+      won
+        ? `${mapName} held through all ${total} waves.`
+        : `${mapName} fell on wave ${wave} of ${total}.`,
+    );
+    this.show('result-overlay', true);
+  }
+
+  hideResult(): void {
+    this.show('result-overlay', false);
+  }
+
+  toast(message: string): void {
+    const node = el('toast');
+    node.textContent = message;
+    node.classList.remove('hidden');
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => node.classList.add('hidden'), 1500);
+  }
+
+  showBootError(failures: string[]): void {
+    const node = el('boot-error');
+    node.replaceChildren();
+    const h = document.createElement('h2');
+    h.textContent = 'Failed to load game assets';
+    const p = document.createElement('div');
+    p.textContent = `${failures.length} file(s) could not be loaded:`;
+    const pre = document.createElement('pre');
+    pre.textContent = failures.slice(0, 20).join('\n');
+    node.append(h, p, pre);
+    node.classList.remove('hidden');
+  }
+}
+
+export const hud = new Hud();
