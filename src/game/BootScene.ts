@@ -51,8 +51,8 @@ export class BootScene extends Phaser.Scene {
       }
     }
 
-    for (const [name, count] of Object.entries(VFX_FRAMES)) {
-      for (let i = 0; i < count; i++) {
+    for (const [name, frames] of Object.entries(VFX_FRAMES)) {
+      for (const i of frames) {
         this.load.image(vfxFrameKey(name, i), `vfx/${name}_${pad2(i)}.png`);
       }
     }
@@ -88,11 +88,11 @@ export class BootScene extends Phaser.Scene {
       });
     }
 
-    for (const [name, count] of Object.entries(VFX_FRAMES)) {
+    for (const [name, frameIdx] of Object.entries(VFX_FRAMES)) {
       const oneShot = VFX_ONESHOT.has(name);
       this.anims.create({
         key: vfxAnimKey(name),
-        frames: frames((i) => vfxFrameKey(name, i), count),
+        frames: frameIdx.map((i) => ({ key: vfxFrameKey(name, i) })),
         frameRate: oneShot ? 18 : 14,
         repeat: oneShot ? 0 : -1,
       });

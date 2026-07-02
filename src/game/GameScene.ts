@@ -21,6 +21,7 @@ import {
   iconKey,
   propKey,
   vfxAnimKey,
+  vfxFirstFrame,
   vfxFrameKey,
 } from './assets';
 import { bridge, type GameApi } from './bridge';
@@ -292,7 +293,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
     const fromY = cellCenter(tower.cell.row);
     const targetView = this.enemyViews.get(ev.targetId);
     const animName = PROJECTILE_ANIM[ev.towerKind as 'fire' | 'water'][tower.tier - 1];
-    const sprite = this.add.sprite(fromX, fromY, vfxFrameKey(animName, 0));
+    const sprite = this.add.sprite(fromX, fromY, vfxFrameKey(animName, vfxFirstFrame(animName)));
     sprite.play(vfxAnimKey(animName));
     sprite.setScale(0.55);
     sprite.setDepth(28);
@@ -319,7 +320,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
   }
 
   private spawnVfx(anim: string, x: number, y: number, scale: number): void {
-    const sprite = this.add.sprite(x, y, vfxFrameKey(anim, 0));
+    const sprite = this.add.sprite(x, y, vfxFrameKey(anim, vfxFirstFrame(anim)));
     sprite.setScale(scale);
     sprite.setDepth(30);
     sprite.setAngle(anim.startsWith('slash') ? Phaser.Math.Between(-40, 40) : 0);

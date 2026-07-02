@@ -18,20 +18,31 @@ export type WalkDir = (typeof WALK_DIRS)[number];
 export const WALK_FRAMES = 10;
 export const DIE_FRAMES = 5;
 
-/** vfx/<name>_<NN>.png frame counts. */
-export const VFX_FRAMES: Record<string, number> = {
-  'fire-arrow': 8,
-  'fire-ball': 8,
-  'fire-spell': 8,
-  'water-arrow': 8,
-  'water-ball': 12,
-  'water-spell': 8,
-  burn: 9,
-  splash: 9,
-  'slash-1': 10,
-  'slash-2': 7,
-  'slash-3': 6,
+const range = (start: number, count: number): number[] =>
+  Array.from({ length: count }, (_, i) => start + i);
+
+/**
+ * vfx/<name>_<NN>.png frame indices. Four files in the prepared pack are
+ * broken exports with an opaque background (splash_00, slash-1_09,
+ * slash-2_06, slash-3_05), so those frames are excluded here rather than
+ * rendered as solid boxes.
+ */
+export const VFX_FRAMES: Record<string, number[]> = {
+  'fire-arrow': range(0, 8),
+  'fire-ball': range(0, 8),
+  'fire-spell': range(0, 8),
+  'water-arrow': range(0, 8),
+  'water-ball': range(0, 12),
+  'water-spell': range(0, 8),
+  burn: range(0, 9),
+  splash: range(1, 8),
+  'slash-1': range(0, 9),
+  'slash-2': range(0, 6),
+  'slash-3': range(0, 5),
 };
+
+/** First usable frame of a vfx sequence (its placeholder texture). */
+export const vfxFirstFrame = (name: string): number => VFX_FRAMES[name][0];
 
 /** One-shot vfx; everything else loops (projectile flight anims). */
 export const VFX_ONESHOT = new Set(['burn', 'splash', 'slash-1', 'slash-2', 'slash-3']);
