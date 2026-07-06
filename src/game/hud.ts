@@ -5,6 +5,7 @@
 import type { EnemyKind, TargetPriority, TowerKind } from '../core/types';
 import { TOWERS } from '../config/towers';
 import { TOWER_KINDS } from './assets';
+import { isMuted, toggleMuted, unlockAudio } from './sfx';
 
 const ENEMY_SHORT: Record<EnemyKind, string> = {
   'goblin-male': 'Grunt',
@@ -160,6 +161,12 @@ class Hud {
     el('call-wave').onclick = () => cb.onCallWave();
     el('speed-toggle').onclick = () => cb.onToggleSpeed();
     el('pause-toggle').onclick = () => cb.onTogglePause();
+    const muteBtn = el('mute-toggle');
+    muteBtn.textContent = isMuted() ? '🔇' : '🔊';
+    muteBtn.onclick = () => {
+      unlockAudio();
+      muteBtn.textContent = toggleMuted() ? '🔇' : '🔊';
+    };
     el('upgrade-tower').onclick = () => cb.onUpgrade();
     el('sell-tower').onclick = () => cb.onSell();
     el('priority-toggle').onclick = () => cb.onPriority();

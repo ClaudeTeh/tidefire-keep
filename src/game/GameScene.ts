@@ -27,6 +27,7 @@ import {
 } from './assets';
 import { bridge, type GameApi } from './bridge';
 import { hud, type SelectionInfo } from './hud';
+import { sfx, startAmbient, stopAmbient, unlockAudio } from './sfx';
 
 const ENGINE_SEED = 12345;
 const PRIORITY_CYCLE: TargetPriority[] = ['first', 'last', 'strongest'];
@@ -135,9 +136,14 @@ export class GameScene extends Phaser.Scene implements GameApi {
     this.hpGfx = this.add.graphics().setDepth(40);
     this.createGhost();
     this.drawPathPreview();
+    startAmbient(this.mapDef.theme);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => stopAmbient());
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => this.onPointerMove(pointer));
-    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => this.onPointerDown(pointer));
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      unlockAudio();
+      this.onPointerDown(pointer);
+    });
     this.input.keyboard?.on('keydown-ESC', () => this.cancelBuild());
 
     hud.showGame({
@@ -333,6 +339,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
           this.enemyViews.delete(ev.enemyId);
           this.playDeath(view);
         }
+        sfx.enemyDeath(this.isBoss(ev.kind));
         break;
       }
       case 'leak': {
@@ -347,6 +354,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
             onComplete: () => sprite.destroy(),
           });
         }
+        sfx.enemyLeak();
         break;
       }
       case 'wave-cleared':
@@ -356,16 +364,22 @@ export class GameScene extends Phaser.Scene implements GameApi {
             cellCenter(this.mapDef.outpost.row) - 40,
             `+${ev.bonus}g`,
           );
+          sfx.goldChime();
         }
         break;
       case 'victory':
+        stopAmbient();
+        sfx.victory();
         this.endGame('won');
         break;
       case 'defeat':
+        stopAmbient();
+        sfx.defeat();
         this.endGame('lost');
         break;
       case 'meteor':
         this.spawnMeteorVfx(ev.col, ev.row);
+        sfx.meteorBoom();
         break;
       case 'screen-shake':
         this.cameras.main.shake(150, 0.007);
@@ -396,9 +410,12 @@ export class GameScene extends Phaser.Scene implements GameApi {
       if (target) {
         this.spawnVfx(SLASH_ANIM[tower.tier - 1], target.sprite.x, target.sprite.y, 0.8);
         this.drawSlashBeam(cellCenter(tower.cell.col), cellCenter(tower.cell.row), target.sprite.x, target.sprite.y, tower.tier);
+        sfx.slashHit();
       }
       return;
     }
+    if (ev.towerKind === 'fire') sfx.fireShot();
+    else if (ev.towerKind === 'water') sfx.waterShot();
     if (ev.projectileId === undefined) return;
     const state = this.engine.projectiles.find((p) => p.id === ev.projectileId);
     if (!state) return;
@@ -449,8 +466,10 @@ export class GameScene extends Phaser.Scene implements GameApi {
     if (!view) return;
     if (ev.towerKind === 'fire') {
       this.spawnVfx('burn', view.sprite.x, view.sprite.y - 8, 0.6);
+      sfx.enemyHit('fire');
     } else if (ev.towerKind === 'water') {
       this.spawnVfx('splash', view.sprite.x, view.sprite.y + 6, 0.9);
+      sfx.enemyHit('water');
     }
   }
 
@@ -1069,10 +1088,12 @@ export class GameScene extends Phaser.Scene implements GameApi {
         this.cancelBuild();
         this.syncTowers();
         this.refreshHud();
+        sfx.towerBuild();
       } else {
         hud.toast(PLACEMENT_ERROR[result.reason ?? 'blocked'] ?? 'Cannot build there');
         this.updateGhost();
         this.tweens.add({ targets: this.ghost, scale: { from: 1.18, to: 1 }, duration: 140 });
+        sfx.denied();
       }
       return;
     }
@@ -1195,6 +1216,9 @@ export class GameScene extends Phaser.Scene implements GameApi {
     if (ok) {
       this.syncTowers();
       this.refreshHud();
+      sfx.towerUpgrade();
+    } else {
+      sfx.denied();
     }
     return ok;
   }
@@ -1207,8 +1231,11 @@ export class GameScene extends Phaser.Scene implements GameApi {
   }
 
   hookCallNextWave(): void {
+    const preview = this.engine.nextWavePreview();
+    const hasBoss = preview?.some((k) => this.isBoss(k)) ?? false;
     this.engine.callNextWave();
     this.refreshHud();
+    sfx.waveStart(hasBoss);
   }
 
   hookSetSpeed(mult: number): void {
