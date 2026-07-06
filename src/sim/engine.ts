@@ -43,7 +43,7 @@ export interface ProjectileState {
 export type TickEvent =
   | { type: 'spawn'; enemyId: number; kind: EnemyKind }
   | { type: 'shot'; towerId: number; towerKind: TowerKind; targetId: number; projectileId?: number }
-  | { type: 'hit'; enemyId: number; damage: number; towerKind: TowerKind; tier: number }
+  | { type: 'hit'; enemyId: number; damage: number; towerKind: TowerKind; tier: number; isSteamBlast?: boolean; isShatter?: boolean }
   | { type: 'death'; enemyId: number; kind: EnemyKind; bounty: number }
   | { type: 'leak'; enemyId: number; kind: EnemyKind; livesCost: number }
   | { type: 'wave-cleared'; wave: number; bonus: number }
@@ -668,18 +668,52 @@ export class Engine {
     const multipliers = ELEMENTAL_MULTIPLIERS[e.kind] || {};
     let multiplier = multipliers[damageType] ?? 1;
 
-    // Handle armored shield: physical damage hits shield first
+    let finalAmount = amount;
+    let isSteam = false;
+    let isShatter = false;
+
+    // Check for Elemental Combos
+    const isWet = this.elapsed < e.slowUntilMs;
+    const isFrozen = this.elapsed < e.frozenUntilMs;
+
+    if (towerKind === 'fire' && (isWet || isFrozen)) {
+      isSteam = true;
+      finalAmount = amount * 1.5;
+      e.slowUntilMs = 0;
+      e.frozenUntilMs = 0;
+
+      // AOE splash to neighboring enemies within 1.0 cell distance
+      const splashTargets = this.enemies.filter(
+        (other) => !other.dead && !other.leaked && other.id !== e.id && Math.hypot(other.x - e.x, other.y - e.y) <= 1.0
+      );
+      for (const target of splashTargets) {
+        const otherType = this.getDamageType('fire');
+        const otherMults = ELEMENTAL_MULTIPLIERS[target.kind] || {};
+        const otherMult = otherMults[otherType] ?? 1;
+        const splashDmg = amount * 1.5 * otherMult;
+        
+        target.hp -= splashDmg;
+        events.push({ type: 'hit', enemyId: target.id, damage: splashDmg, towerKind, tier, isSteamBlast: true });
+        this.onHpChanged(target, events);
+        if (target.hp <= 0) this.kill(target, events);
+      }
+    } else if (towerKind === 'slash' && isFrozen) {
+      isShatter = true;
+      finalAmount = amount * 3.0;
+      e.frozenUntilMs = 0;
+    }
+
+    // Apply main damage
+    const appliedDmg = finalAmount * multiplier;
     if (damageType === 'physical' && e.shield !== undefined && e.shield > 0) {
-      const shieldDamage = Math.min(e.shield, amount);
+      const shieldDamage = Math.min(e.shield, finalAmount);
       e.shield -= shieldDamage;
-      // Only remaining damage goes to HP
-      const remainingDamage = amount - shieldDamage;
+      const remainingDamage = finalAmount - shieldDamage;
       if (remainingDamage > 0) {
         e.hp -= remainingDamage * multiplier;
       }
     } else {
-      // Normal damage application
-      e.hp -= amount * multiplier;
+      e.hp -= appliedDmg;
     }
 
     // Water specialization (tier 3): every 4th hit freeze for 1500ms
@@ -691,7 +725,15 @@ export class Engine {
       }
     }
 
-    events.push({ type: 'hit', enemyId: e.id, damage: amount * multiplier, towerKind, tier });
+    events.push({
+      type: 'hit',
+      enemyId: e.id,
+      damage: appliedDmg,
+      towerKind,
+      tier,
+      isSteamBlast: isSteam,
+      isShatter: isShatter,
+    });
 
     this.onHpChanged(e, events);
 

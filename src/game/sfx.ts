@@ -176,6 +176,14 @@ export const sfx = {
   defeat(): void {
     [392, 349, 294, 220].forEach((f, i) => tone({ type: 'sawtooth', freq: f, duration: 0.5, gain: 0.2, delay: i * 0.18 }));
   },
+  steamBlast(): void {
+    noiseBurst(0.35, 1200, 0.32, 'bandpass');
+    tone({ type: 'triangle', freq: 400, endFreq: 900, duration: 0.25, gain: 0.15 });
+  },
+  shatter(): void {
+    tone({ type: 'sine', freq: 1600, endFreq: 4000, duration: 0.12, gain: 0.25 });
+    noiseBurst(0.18, 5000, 0.35, 'highpass');
+  },
 };
 
 // ------------------------------------------------------------------- ambient

@@ -46,6 +46,7 @@ interface EnemyView {
   lastY: number;
   dir: string;
   renderedHp?: number;
+  aura?: Phaser.GameObjects.Arc;
 }
 
 interface TowerView {
@@ -337,6 +338,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
         const view = this.enemyViews.get(ev.enemyId);
         if (view) {
           this.enemyViews.delete(ev.enemyId);
+          this.destroyEnemyView(view);
           const isBoss = this.isBoss(ev.kind);
           this.spawnDeathBurst(view.sprite.x, view.sprite.y, isBoss);
           if (ev.bounty > 0) this.floatText(view.sprite.x, view.sprite.y - 10, `+${ev.bounty}g`);
@@ -350,6 +352,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
         const view = this.enemyViews.get(ev.enemyId);
         if (view) {
           this.enemyViews.delete(ev.enemyId);
+          this.destroyEnemyView(view);
           const sprite = view.sprite;
           this.tweens.add({
             targets: sprite,
@@ -409,6 +412,25 @@ export class GameScene extends Phaser.Scene implements GameApi {
   private onShot(ev: Extract<TickEvent, { type: 'shot' }>): void {
     const tower = this.engine.towers.find((t) => t.id === ev.towerId);
     if (!tower) return;
+
+    const view = this.towerViews.get(ev.towerId);
+    if (view) {
+      // Trigger squish-and-bounce spring recoil on shot
+      this.tweens.add({
+        targets: view.container,
+        scaleY: 0.85,
+        scaleX: 1.06,
+        y: cellCenter(tower.cell.row) + 3,
+        duration: 80,
+        yoyo: true,
+        ease: 'Back.easeOut',
+        onComplete: () => {
+          view.container.setScale(1);
+          view.container.y = cellCenter(tower.cell.row);
+        }
+      });
+    }
+
     if (ev.towerKind === 'slash') {
       const target = this.enemyViews.get(ev.targetId);
       if (target) {
@@ -482,12 +504,95 @@ export class GameScene extends Phaser.Scene implements GameApi {
   private onHit(ev: Extract<TickEvent, { type: 'hit' }>): void {
     const view = this.enemyViews.get(ev.enemyId);
     if (!view) return;
+
+    // Flash enemy red on damage
+    if (view.sprite.active) {
+      view.sprite.setTint(0xff3333);
+      this.time.delayedCall(70, () => {
+        if (view.sprite.active) view.sprite.clearTint();
+      });
+    }
+
+    if (ev.isSteamBlast) {
+      this.spawnDamageText(view.sprite.x, view.sprite.y - 12, "STEAM BLAST!", "#e040fb", true);
+      this.spawnSplashParticles(view.sprite.x, view.sprite.y - 12, 0xe040fb, 12);
+      this.spawnVfx('burn', view.sprite.x, view.sprite.y - 8, 0.9);
+      sfx.steamBlast();
+    } else if (ev.isShatter) {
+      this.spawnDamageText(view.sprite.x, view.sprite.y - 12, "SHATTER!", "#ffeb3b", true);
+      this.spawnSplashParticles(view.sprite.x, view.sprite.y - 12, 0xffeb3b, 14);
+      this.spawnVfx('slash-3', view.sprite.x, view.sprite.y, 1.2);
+      sfx.shatter();
+    } else {
+      let dmgColor = '#e0e0e0';
+      let isCrit = false;
+      if (ev.towerKind === 'fire') {
+        dmgColor = '#ff3d00';
+        this.spawnSplashParticles(view.sprite.x, view.sprite.y - 8, 0xff5500, 6);
+      } else if (ev.towerKind === 'water') {
+        dmgColor = '#00e5ff';
+        this.spawnSplashParticles(view.sprite.x, view.sprite.y + 6, 0x00b4d8, 6);
+      } else if (ev.towerKind === 'slash') {
+        isCrit = ev.damage >= 35;
+        dmgColor = isCrit ? '#ffca28' : '#e0e0e0';
+        this.spawnSplashParticles(view.sprite.x, view.sprite.y, isCrit ? 0xffca28 : 0x8b8f98, 5);
+      }
+
+      const txt = isCrit ? `-${Math.round(ev.damage)} CRIT!` : `-${Math.round(ev.damage)}`;
+      this.spawnDamageText(view.sprite.x, view.sprite.y - 10, txt, dmgColor, isCrit);
+    }
+
     if (ev.towerKind === 'fire') {
       this.spawnVfx('burn', view.sprite.x, view.sprite.y - 8, 0.6);
       sfx.enemyHit('fire');
     } else if (ev.towerKind === 'water') {
       this.spawnVfx('splash', view.sprite.x, view.sprite.y + 6, 0.9);
       sfx.enemyHit('water');
+    }
+  }
+
+  private spawnDamageText(x: number, y: number, text: string, color: string, isBig = false): void {
+    const textObj = this.add.text(x, y, text, {
+      font: isBig ? 'bold 15px Courier New' : 'bold 11px Courier New',
+      color: color,
+      stroke: '#000000',
+      strokeThickness: 3,
+    });
+    textObj.setOrigin(0.5);
+    textObj.setDepth(48);
+
+    this.tweens.add({
+      targets: textObj,
+      y: y - 35,
+      alpha: 0,
+      scaleX: isBig ? 1.3 : 1.1,
+      scaleY: isBig ? 1.3 : 1.1,
+      duration: isBig ? 950 : 700,
+      ease: 'Cubic.easeOut',
+      onComplete: () => textObj.destroy(),
+    });
+  }
+
+  private spawnSplashParticles(x: number, y: number, color: number, count = 8): void {
+    for (let i = 0; i < count; i++) {
+      const radius = Phaser.Math.Between(2, 5);
+      const particle = this.add.circle(x, y, radius, color, 0.85).setDepth(29);
+      
+      const angle = Phaser.Math.FloatBetween(0, Math.PI * 2);
+      const speed = Phaser.Math.FloatBetween(35, 80);
+      const dx = Math.cos(angle) * speed;
+      const dy = Math.sin(angle) * speed;
+      
+      this.tweens.add({
+        targets: particle,
+        x: x + dx,
+        y: y + dy,
+        alpha: 0,
+        scaleX: 0.2,
+        scaleY: 0.2,
+        duration: Phaser.Math.Between(250, 450),
+        onComplete: () => particle.destroy()
+      });
     }
   }
 
@@ -530,6 +635,16 @@ export class GameScene extends Phaser.Scene implements GameApi {
     return this.isBoss(kind) ? (CELL_PX * 1.4) / 160 : (CELL_PX * 0.9) / 96;
   }
 
+  private getSpecialBaseScale(kind: EnemyKind): number {
+    switch (kind) {
+      case 'flying-goblin': return (CELL_PX * 1.35) / 1024;
+      case 'goblin-shaman': return (CELL_PX * 1.0) / 1024;
+      case 'armored-crusader': return (CELL_PX * 1.1) / 1024;
+      case 'goblin-trapper': return (CELL_PX * 0.95) / 1024;
+      default: return 1.0;
+    }
+  }
+
   private createEnemyView(id: number, kind: EnemyKind): void {
     const state = this.engine.enemies.find((e) => e.id === id);
     if (!state) return;
@@ -542,22 +657,51 @@ export class GameScene extends Phaser.Scene implements GameApi {
     const sprite = this.add.sprite(px, py, texture);
     
     if (isSpecial) {
-      if (kind === 'flying-goblin') {
-        sprite.setScale((CELL_PX * 1.35) / 1024); // Make vulture rider look flying and large!
-      } else if (kind === 'goblin-shaman') {
-        sprite.setScale((CELL_PX * 1.0) / 1024);
-      } else if (kind === 'armored-crusader') {
-        sprite.setScale((CELL_PX * 1.1) / 1024);
-      } else if (kind === 'goblin-trapper') {
-        sprite.setScale((CELL_PX * 0.95) / 1024);
-      }
+      sprite.setScale(this.getSpecialBaseScale(kind));
     } else {
       sprite.setScale(this.enemyScale(kind));
       sprite.play(enemyAnimKey(kind, 'walk-right'));
     }
     
     sprite.setDepth(20 + py * 0.01);
-    this.enemyViews.set(id, { sprite, kind, lastX: px, lastY: py, dir: 'right', renderedHp: state.hp });
+    let aura: Phaser.GameObjects.Arc | undefined;
+    if (this.isBoss(kind)) {
+      aura = this.add.circle(px, py + 10, CELL_PX * 0.62, 0xff2d1a, 0.16).setDepth(19);
+      this.tweens.add({ targets: aura, scale: { from: 0.85, to: 1.08 }, duration: 650, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+      this.spawnBossTelegraph(px, py);
+    }
+    this.enemyViews.set(id, { sprite, kind, lastX: px, lastY: py, dir: 'right', renderedHp: state.hp, aura });
+  }
+
+  /** Announces a boss spawn so it reads as a distinct threat, not just a big goblin. */
+  private spawnBossTelegraph(x: number, y: number): void {
+    this.cameras.main.flash(220, 120, 0, 0);
+    this.cameras.main.shake(200, 0.006);
+    const labelX = Phaser.Math.Clamp(x, 90, this.mapDef.cols * CELL_PX - 90);
+    const label = this.add.text(labelX, y - 46, 'BOSS INCOMING', {
+      fontFamily: 'Georgia, serif',
+      fontSize: '15px',
+      fontStyle: 'bold',
+      color: '#ff4d3d',
+      stroke: '#150404',
+      strokeThickness: 4,
+    });
+    label.setOrigin(0.5, 1).setDepth(46).setScale(0.6).setAlpha(0);
+    this.tweens.add({
+      targets: label,
+      scale: 1,
+      alpha: 1,
+      y: y - 60,
+      duration: 260,
+      ease: 'Back.easeOut',
+      onComplete: () => {
+        this.tweens.add({ targets: label, alpha: 0, delay: 700, duration: 400, onComplete: () => label.destroy() });
+      },
+    });
+  }
+
+  private destroyEnemyView(view: EnemyView): void {
+    view.aura?.destroy();
   }
 
   private syncEnemies(): void {
@@ -571,6 +715,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
       const state = alive.get(id);
       if (!state) {
         // death/leak events normally handle removal; this is a safety net
+        this.destroyEnemyView(view);
         view.sprite.destroy();
         this.enemyViews.delete(id);
         continue;
@@ -592,10 +737,36 @@ export class GameScene extends Phaser.Scene implements GameApi {
       view.lastY = py;
       view.sprite.setPosition(px, py);
       view.sprite.setDepth(20 + py * 0.01);
+      view.aura?.setPosition(px, py + 10);
 
-      // Enrage scale adjustment
-      if (state.enrageTriggered) {
-        view.sprite.setScale(1.4);
+      // Procedural Walk Wobble Animation
+      const isMoving = Math.abs(dx) + Math.abs(dy) > 0.01;
+      const isFrozen = state.frozenUntilMs > this.engine.elapsedMs;
+
+      if (isMoving && !isFrozen) {
+        const speed = ENEMIES[view.kind].speedCellsPerSec;
+        const phase = this.time.now * 0.015 * speed;
+        view.sprite.setAngle(Math.sin(phase) * 6); // rotational wobble
+
+        const baseScaleY = specialKinds.includes(view.kind) ? this.getSpecialBaseScale(view.kind) : this.enemyScale(view.kind);
+        const baseScaleX = baseScaleY;
+
+        const scaleBounceY = baseScaleY * (1 + Math.sin(phase * 2) * 0.05);
+        const scaleBounceX = baseScaleX * (1 - Math.sin(phase * 2) * 0.03);
+
+        if (state.enrageTriggered) {
+          view.sprite.setScale(scaleBounceX * 1.4, scaleBounceY * 1.4);
+        } else {
+          view.sprite.setScale(scaleBounceX, scaleBounceY);
+        }
+      } else {
+        view.sprite.setAngle(0);
+        const baseScale = specialKinds.includes(view.kind) ? this.getSpecialBaseScale(view.kind) : this.enemyScale(view.kind);
+        if (state.enrageTriggered) {
+          view.sprite.setScale(baseScale * 1.4);
+        } else {
+          view.sprite.setScale(baseScale);
+        }
       }
 
       this.applyStatusTint(view, state);
@@ -1272,9 +1443,11 @@ export class GameScene extends Phaser.Scene implements GameApi {
   hookCallNextWave(): void {
     const preview = this.engine.nextWavePreview();
     const hasBoss = preview?.some((k) => this.isBoss(k)) ?? false;
+    const waveNumber = this.engine.currentWaveNumber + 1;
     this.engine.callNextWave();
     this.refreshHud();
     sfx.waveStart(hasBoss);
+    hud.waveBanner(waveNumber, hasBoss);
   }
 
   hookSetSpeed(mult: number): void {
@@ -1560,7 +1733,8 @@ export class GameScene extends Phaser.Scene implements GameApi {
           const gfx = this.add.graphics();
           const tx = cellCenter(t.cell.col);
           const ty = cellCenter(t.cell.row);
-          gfx.setPosition(tx, ty);
+          gfx.setPosition(tx, ty - 120);
+          gfx.setAlpha(0);
           gfx.setDepth(21); // draw on top of towers and elements!
 
           // 1. Spiked Bear Trap clamping the base:
@@ -1587,6 +1761,15 @@ export class GameScene extends Phaser.Scene implements GameApi {
           // 3. Purple disabling ring aura
           gfx.lineStyle(2, 0xe040fb, 0.85);
           gfx.strokeCircle(0, -26, 13);
+
+          // Slam down bounce tween
+          this.tweens.add({
+            targets: gfx,
+            y: ty,
+            alpha: 1,
+            duration: 350,
+            ease: 'Bounce.easeOut'
+          });
 
           this.disabledTowerNets.set(t.id, gfx);
         }

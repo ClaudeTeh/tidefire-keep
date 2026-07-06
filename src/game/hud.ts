@@ -84,6 +84,7 @@ class Hud {
   private lastLives: number | null = null;
   private lastPreviewText = '';
   private toastTimer: number | null = null;
+  private waveBannerTimer: number | null = null;
   private activeBuild: TowerKind | null = null;
   private activeSpell: 'meteor' | 'reinforce' | null = null;
   private buildButtonsBuilt = false;
@@ -302,6 +303,22 @@ class Hud {
     node.classList.remove('hidden');
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => node.classList.add('hidden'), 1500);
+  }
+
+  waveBanner(waveNumber: number, hasBoss: boolean): void {
+    const node = el('wave-banner');
+    node.textContent = hasBoss ? `WAVE ${waveNumber} — BOSS INCOMING` : `WAVE ${waveNumber}`;
+    node.classList.remove('hidden');
+    node.classList.toggle('boss', hasBoss);
+    // reflow so re-triggering the transition restarts the fade even if
+    // called again before the previous banner finished.
+    void node.offsetWidth;
+    node.classList.add('show');
+    if (this.waveBannerTimer !== null) window.clearTimeout(this.waveBannerTimer);
+    this.waveBannerTimer = window.setTimeout(() => {
+      node.classList.remove('show');
+      window.setTimeout(() => node.classList.add('hidden'), 400);
+    }, 1400);
   }
 
   showBootError(failures: string[]): void {
