@@ -337,9 +337,13 @@ export class GameScene extends Phaser.Scene implements GameApi {
         const view = this.enemyViews.get(ev.enemyId);
         if (view) {
           this.enemyViews.delete(ev.enemyId);
+          const isBoss = this.isBoss(ev.kind);
+          this.spawnDeathBurst(view.sprite.x, view.sprite.y, isBoss);
+          if (ev.bounty > 0) this.floatText(view.sprite.x, view.sprite.y - 10, `+${ev.bounty}g`);
+          if (isBoss) this.cameras.main.shake(220, 0.01);
           this.playDeath(view);
+          sfx.enemyDeath(isBoss);
         }
-        sfx.enemyDeath(this.isBoss(ev.kind));
         break;
       }
       case 'leak': {
@@ -416,6 +420,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
     }
     if (ev.towerKind === 'fire') sfx.fireShot();
     else if (ev.towerKind === 'water') sfx.waterShot();
+    this.spawnMuzzleFlash(cellCenter(tower.cell.col), cellCenter(tower.cell.row) - 14, ev.towerKind);
     if (ev.projectileId === undefined) return;
     const state = this.engine.projectiles.find((p) => p.id === ev.projectileId);
     if (!state) return;
@@ -436,6 +441,19 @@ export class GameScene extends Phaser.Scene implements GameApi {
       targetId: ev.targetId,
       lastTX: targetView?.sprite.x ?? fromX,
       lastTY: targetView?.sprite.y ?? fromY,
+    });
+  }
+
+  private spawnMuzzleFlash(x: number, y: number, kind: TowerKind): void {
+    const color = kind === 'fire' ? 0xffb347 : kind === 'water' ? 0x8fd6ff : 0xffffff;
+    const flash = this.add.circle(x, y, 10, color, 0.85).setDepth(27);
+    this.tweens.add({
+      targets: flash,
+      scale: 1.8,
+      alpha: 0,
+      duration: 140,
+      ease: 'Cubic.easeOut',
+      onComplete: () => flash.destroy(),
     });
   }
 
@@ -603,6 +621,27 @@ export class GameScene extends Phaser.Scene implements GameApi {
       view.sprite.setTint(0x7fb8ff);
     } else {
       view.sprite.clearTint();
+    }
+  }
+
+  /** Quick radial debris burst on any kill; bigger and redder for bosses. */
+  private spawnDeathBurst(x: number, y: number, isBoss: boolean): void {
+    const count = isBoss ? 14 : 6;
+    const colors = isBoss ? [0xff5a3d, 0xffb03d, 0x8a8a8a] : [0x8a8a6a, 0x5c4a3a, 0xb0b0b0];
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + Phaser.Math.FloatBetween(-0.3, 0.3);
+      const dist = isBoss ? Phaser.Math.Between(30, 60) : Phaser.Math.Between(12, 28);
+      const size = isBoss ? Phaser.Math.Between(4, 8) : Phaser.Math.Between(2, 4);
+      const chip = this.add.circle(x, y, size, Phaser.Math.RND.pick(colors), 0.9).setDepth(32);
+      this.tweens.add({
+        targets: chip,
+        x: x + Math.cos(angle) * dist,
+        y: y + Math.sin(angle) * dist - 6,
+        alpha: 0,
+        duration: isBoss ? 420 : 260,
+        ease: 'Cubic.easeOut',
+        onComplete: () => chip.destroy(),
+      });
     }
   }
 
