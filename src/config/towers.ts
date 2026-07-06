@@ -37,6 +37,35 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
         burnMs: 3000,
       },
     ],
+    branches: {
+      a: {
+        name: 'Inferno',
+        description: 'Focused single-target burn — highest per-hit damage.',
+        stats: {
+          cost: 60,
+          damage: 50,
+          rangeCells: 3.3,
+          cooldownMs: 800,
+          projectileSpeedPxPerSec: 560,
+          burnDps: 12,
+          burnMs: 3000,
+        },
+      },
+      b: {
+        name: 'Wildfire',
+        description: 'Trades raw damage for a burning splash that spreads to nearby enemies.',
+        stats: {
+          cost: 60,
+          damage: 34,
+          rangeCells: 3.1,
+          cooldownMs: 850,
+          projectileSpeedPxPerSec: 540,
+          burnDps: 9,
+          burnMs: 2600,
+          splashCells: 1.1,
+        },
+      },
+    },
   },
   water: {
     kind: 'water',
@@ -74,6 +103,36 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
         slowMs: 2200,
       },
     ],
+    branches: {
+      a: {
+        name: 'Deluge',
+        description: 'Wide splash and steady slow — best for crowd control.',
+        stats: {
+          cost: 75,
+          damage: 26,
+          rangeCells: 3.0,
+          cooldownMs: 1000,
+          projectileSpeedPxPerSec: 480,
+          splashCells: 1.5,
+          slowFactor: 0.5,
+          slowMs: 2200,
+        },
+      },
+      b: {
+        name: 'Frostbite',
+        description: 'Tighter splash but freezes far more often — sets up Slash Shatter combos.',
+        stats: {
+          cost: 75,
+          damage: 18,
+          rangeCells: 2.8,
+          cooldownMs: 1000,
+          projectileSpeedPxPerSec: 480,
+          splashCells: 1.0,
+          slowFactor: 0.35,
+          slowMs: 2600,
+        },
+      },
+    },
   },
   slash: {
     kind: 'slash',
@@ -102,5 +161,29 @@ export const TOWERS: Record<TowerKind, TowerDef> = {
         projectileSpeedPxPerSec: 0,
       },
     ],
+    branches: {
+      a: {
+        name: 'Executioner',
+        description: 'Chance to critically strike or instantly execute weakened enemies.',
+        stats: {
+          cost: 50,
+          damage: 34,
+          rangeCells: 2.6,
+          cooldownMs: 400,
+          projectileSpeedPxPerSec: 0,
+        },
+      },
+      b: {
+        name: 'Whirlwind',
+        description: 'No crits, but attacks much faster for reliable sustained damage.',
+        stats: {
+          cost: 50,
+          damage: 22,
+          rangeCells: 2.5,
+          cooldownMs: 230,
+          projectileSpeedPxPerSec: 0,
+        },
+      },
+    },
   },
 };

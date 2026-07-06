@@ -1,7 +1,7 @@
 // Shared state between main.ts (which installs window.__tidefire), the scenes,
 // and the DOM HUD. The hook contract mirrors the header of e2e/playtest.mjs.
 
-import type { PlacementResult, TowerKind } from '../core/types';
+import type { PlacementResult, TowerBranchId, TowerKind } from '../core/types';
 
 export type Phase = 'boot' | 'menu' | 'playing' | 'won' | 'lost';
 
@@ -14,7 +14,7 @@ export interface GameApi {
   hookEnemies(): { kind: string; hp: number }[];
   hookTowers(): { id: number; kind: string; tier: number; col: number; row: number }[];
   hookPlaceTower(kind: TowerKind, col: number, row: number): PlacementResult;
-  hookUpgradeTower(id: number): boolean;
+  hookUpgradeTower(id: number, branch?: TowerBranchId): boolean;
   hookSellTower(id: number): void;
   hookCallNextWave(): void;
   hookSetSpeed(mult: number): void;
@@ -33,7 +33,7 @@ interface TidefireHook {
   enemies(): { kind: string; hp: number }[];
   towers(): { id: number; kind: string; tier: number; col: number; row: number }[];
   placeTower(kind: string, col: number, row: number): PlacementResult;
-  upgradeTower(id: number): boolean;
+  upgradeTower(id: number, branch?: TowerBranchId): boolean;
   sellTower(id: number): void;
   callNextWave(): void;
   setSpeed(mult: number): void;
@@ -63,7 +63,7 @@ export function installHook(): void {
     towers: () => bridge.game?.hookTowers() ?? [],
     placeTower: (kind, col, row) =>
       bridge.game?.hookPlaceTower(kind as TowerKind, col, row) ?? { ok: false, reason: 'blocked' },
-    upgradeTower: (id) => bridge.game?.hookUpgradeTower(id) ?? false,
+    upgradeTower: (id, branch) => bridge.game?.hookUpgradeTower(id, branch) ?? false,
     sellTower: (id) => {
       bridge.game?.hookSellTower(id);
     },

@@ -3,7 +3,7 @@
 // into Phaser display objects keyed by sim id.
 
 import Phaser from 'phaser';
-import type { Cell, EnemyKind, TargetPriority, TowerKind, TowerState } from '../core/types';
+import type { Cell, EnemyKind, TargetPriority, TowerBranchId, TowerKind, TowerState, TowerTierStats } from '../core/types';
 import { CELL_PX } from '../core/types';
 import type { MapDef } from '../core/types';
 import { MAPS } from '../config/maps';
@@ -160,6 +160,9 @@ export class GameScene extends Phaser.Scene implements GameApi {
       },
       onUpgrade: () => {
         if (this.selectedId !== null) this.hookUpgradeTower(this.selectedId);
+      },
+      onChooseBranch: (branch) => {
+        if (this.selectedId !== null) this.hookUpgradeTower(this.selectedId, branch);
       },
       onSell: () => {
         if (this.selectedId !== null) this.hookSellTower(this.selectedId);
@@ -1244,9 +1247,16 @@ export class GameScene extends Phaser.Scene implements GameApi {
     } else if (this.selectedId !== null) {
       const tower = this.engine.towers.find((t) => t.id === this.selectedId);
       if (tower) {
-        this.drawRangeCircle(tower.cell, TOWERS[tower.kind].tiers[tower.tier - 1].rangeCells, 0x9fd6ff, pulse);
+        this.drawRangeCircle(tower.cell, this.towerTierStats(tower).rangeCells, 0x9fd6ff, pulse);
       }
     }
+  }
+
+  /** Tier-3 stats honor the tower's chosen branch; branch 'a' == tiers[2]. */
+  private towerTierStats(tower: TowerState): TowerTierStats {
+    const def = TOWERS[tower.kind];
+    if (tower.tier === 3 && tower.branch && def.branches) return def.branches[tower.branch].stats;
+    return def.tiers[tower.tier - 1];
   }
 
   private drawRangeCircle(cell: Cell, rangeCells: number, color: number, strokeAlpha: number): void {
@@ -1316,15 +1326,24 @@ export class GameScene extends Phaser.Scene implements GameApi {
 
   private selectionInfo(tower: TowerState): SelectionInfo {
     const def = TOWERS[tower.kind];
-    const upgradeCost = tower.tier === 3 ? null : def.tiers[tower.tier].cost;
+    const pendingBranchChoice = tower.tier === 2 && def.branches;
+    const upgradeCost = tower.tier === 3 || pendingBranchChoice ? null : def.tiers[tower.tier].cost;
+    const gold = this.engine.gold;
     return {
       name: def.name,
       kind: tower.kind,
       tier: tower.tier,
       upgradeCost,
-      affordable: upgradeCost !== null && this.engine.gold >= upgradeCost,
+      affordable: upgradeCost !== null && gold >= upgradeCost,
       refund: this.engine.economy.sellRefund(tower.invested),
       priority: tower.priority,
+      branchName: tower.tier === 3 && tower.branch ? def.branches?.[tower.branch].name : undefined,
+      branchChoice: pendingBranchChoice
+        ? {
+            a: { name: def.branches!.a.name, description: def.branches!.a.description, cost: def.branches!.a.stats.cost, affordable: gold >= def.branches!.a.stats.cost },
+            b: { name: def.branches!.b.name, description: def.branches!.b.description, cost: def.branches!.b.stats.cost, affordable: gold >= def.branches!.b.stats.cost },
+          }
+        : undefined,
     };
   }
 
@@ -1421,8 +1440,8 @@ export class GameScene extends Phaser.Scene implements GameApi {
     return result;
   }
 
-  hookUpgradeTower(id: number): boolean {
-    const ok = this.engine.upgradeTower(id);
+  hookUpgradeTower(id: number, branch?: TowerBranchId): boolean {
+    const ok = this.engine.upgradeTower(id, branch);
     if (ok) {
       this.syncTowers();
       this.refreshHud();

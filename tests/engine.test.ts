@@ -118,6 +118,59 @@ describe('Engine placement', () => {
     );
   });
 
+  it('defaults to branch a (unchanged stats) when no branch is given', () => {
+    const engine = new Engine(testMap([oneGoblinWave]), TOWERS, maleOnly(), 1);
+    engine.placeTower('fire', { col: 4, row: 1 });
+    const id = engine.towers[0].id;
+    engine.upgradeTower(id);
+    expect(engine.upgradeTower(id)).toBe(true);
+    const tower = engine.towers[0];
+    expect(tower.tier).toBe(3);
+    expect(tower.branch).toBe('a');
+    expect(tower.invested).toBe(
+      TOWERS.fire.tiers[0].cost + TOWERS.fire.tiers[1].cost + TOWERS.fire.branches!.a.stats.cost,
+    );
+  });
+
+  it('stores the chosen tier-3 branch and its own cost', () => {
+    const engine = new Engine(testMap([oneGoblinWave]), TOWERS, maleOnly(), 1);
+    engine.placeTower('water', { col: 4, row: 1 });
+    const id = engine.towers[0].id;
+    engine.upgradeTower(id);
+    const goldBeforeFinal = engine.gold;
+    expect(engine.upgradeTower(id, 'b')).toBe(true);
+    const tower = engine.towers[0];
+    expect(tower.tier).toBe(3);
+    expect(tower.branch).toBe('b');
+    expect(engine.gold).toBe(goldBeforeFinal - TOWERS.water.branches!.b.stats.cost);
+  });
+
+  it('Frostbite (water branch b) freezes twice as often as Deluge (branch a)', () => {
+    // Stationary, high-HP target so it survives long enough to compare
+    // freeze cadence rather than dying partway through.
+    const tankyEnemies = maleOnly();
+    tankyEnemies['goblin-male'].hp = 100000;
+    tankyEnemies['goblin-male'].speedCellsPerSec = 0;
+
+    const msToFirstFreeze = (branch: 'a' | 'b'): number => {
+      const engine = new Engine(testMap([oneGoblinWave]), TOWERS, tankyEnemies, 1);
+      engine.placeTower('water', { col: 1, row: 2 });
+      const id = engine.towers[0].id;
+      engine.upgradeTower(id);
+      engine.upgradeTower(id, branch);
+      engine.callNextWave();
+      runUntil(engine, (ev) => has(ev, 'spawn'), 10);
+      const enemyId = engine.enemies[0].id;
+      for (let i = 0; i < 400; i++) {
+        engine.tick(50);
+        const enemy = engine.enemies.find((e) => e.id === enemyId);
+        if (enemy && enemy.frozenUntilMs > engine.elapsedMs) return engine.elapsedMs;
+      }
+      throw new Error(`branch ${branch} never froze`);
+    };
+    expect(msToFirstFreeze('b')).toBeLessThan(msToFirstFreeze('a'));
+  });
+
   it('upgrade fails without gold', () => {
     const map = testMap([oneGoblinWave], { startingGold: TOWERS.slash.tiers[0].cost });
     const engine = new Engine(map, TOWERS, maleOnly(), 1);

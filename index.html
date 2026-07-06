@@ -151,6 +151,15 @@
       }
       #tower-panel .tp-title { font-size: 14px; color: var(--gold); }
       #tower-panel .tp-tier { font-size: 12px; color: var(--ink-dim); }
+      #branch-choice { display: flex; gap: 8px; }
+      #branch-choice.hidden { display: none; }
+      .branch-btn {
+        display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+        max-width: 150px; padding: 6px 10px; text-align: left; white-space: normal;
+      }
+      .branch-btn .bn-name { font-weight: 700; color: var(--gold); font-size: 12px; }
+      .branch-btn .bn-desc { font-size: 10px; color: var(--ink-dim); line-height: 1.25; font-weight: 400; }
+      .branch-btn .bn-cost { font-size: 11px; color: var(--ink-dim); }
 
       #stage { position: relative; width: 1280px; height: 640px; }
       #game { width: 1280px; height: 640px; }
@@ -278,6 +287,10 @@
             <div class="tp-tier" id="tp-tier"></div>
           </div>
           <button id="upgrade-tower" data-testid="upgrade-tower"></button>
+          <div id="branch-choice" class="hidden">
+            <button id="branch-a" data-testid="branch-a" class="branch-btn"></button>
+            <button id="branch-b" data-testid="branch-b" class="branch-btn"></button>
+          </div>
           <button id="sell-tower" data-testid="sell-tower"></button>
           <button id="priority-toggle" data-testid="priority-toggle"></button>
         </div>

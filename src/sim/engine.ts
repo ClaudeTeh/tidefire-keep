@@ -10,9 +10,11 @@ import type {
   MapDef,
   PlacementResult,
   TargetPriority,
+  TowerBranchId,
   TowerDef,
   TowerKind,
   TowerState,
+  TowerTierStats,
   LavaPoolState,
   BlockadeState,
 } from '../core/types';
@@ -38,6 +40,7 @@ export interface ProjectileState {
   burnMs: number;
   slowFactor: number;
   slowMs: number;
+  towerBranch?: TowerBranchId;
 }
 
 export type TickEvent =
@@ -191,15 +194,31 @@ export class Engine {
     return { ok: true };
   }
 
-  /** Upgrade to the next tier (max 3). False if unknown id, maxed, or unaffordable. */
-  upgradeTower(id: number): boolean {
+  /**
+   * Upgrade to the next tier (max 3). False if unknown id, maxed, or
+   * unaffordable. `branch` only matters for the tier2->3 upgrade of towers
+   * with a branches def; it's ignored otherwise and defaults to 'a'.
+   */
+  upgradeTower(id: number, branch?: TowerBranchId): boolean {
     const tower = this.towers.find((t) => t.id === id);
     if (!tower || tower.tier >= 3) return false;
-    const cost = this.towerDefs[tower.kind].tiers[tower.tier as 1 | 2].cost;
+    const def = this.towerDefs[tower.kind];
+    const goingToTier3 = tower.tier === 2;
+    const chosenBranch: TowerBranchId = branch ?? 'a';
+    const cost =
+      goingToTier3 && def.branches ? def.branches[chosenBranch].stats.cost : def.tiers[tower.tier as 1 | 2].cost;
     if (!this.economy.spend(cost)) return false;
     tower.tier = (tower.tier + 1) as 2 | 3;
+    if (goingToTier3 && def.branches) tower.branch = chosenBranch;
     tower.invested += cost;
     return true;
+  }
+
+  /** Stats for a tower's current tier, honoring its tier-3 branch choice. */
+  private tierStats(t: TowerState): TowerTierStats {
+    const def = this.towerDefs[t.kind];
+    if (t.tier === 3 && t.branch && def.branches) return def.branches[t.branch].stats;
+    return def.tiers[t.tier - 1];
   }
 
   /** Sell: refund 70% of invested, free the cell. Returns the refund, or null. */
@@ -550,11 +569,11 @@ export class Engine {
         for (const e of this.enemies) {
           if (e.dead || e.leaked) continue;
           if (Math.hypot(e.x - cx, e.y - cy) > p.splashCells) continue;
-          this.damage(e, p.damage, p.towerKind, p.towerTier, events);
+          this.damage(e, p.damage, p.towerKind, p.towerTier, events, p.towerBranch);
           if (!e.dead && p.slowFactor < 1) this.applySlow(e, p.slowFactor, p.slowMs);
         }
       } else {
-        this.damage(target, p.damage, p.towerKind, p.towerTier, events);
+        this.damage(target, p.damage, p.towerKind, p.towerTier, events, p.towerBranch);
         if (!target.dead && p.burnDps > 0) this.applyBurn(target, p.burnDps, p.burnMs);
 
         // Fire specialization (tier 3): Spawn a Lava Pool
@@ -596,7 +615,7 @@ export class Engine {
       // Skip if disabled (e.g. via trapper or enrage)
       if (this.elapsed < t.disabledUntilMs) continue;
 
-      const stats = this.towerDefs[t.kind].tiers[t.tier - 1];
+      const stats = this.tierStats(t);
       const targetEnemyDefs = { ...this.enemyDefs };
       if (this.currentWaveNumber < 3) {
         for (const k of Object.keys(targetEnemyDefs) as EnemyKind[]) {
@@ -612,8 +631,8 @@ export class Engine {
         events.push({ type: 'shot', towerId: t.id, towerKind: t.kind, targetId: target.id });
 
         let damageAmount = stats.damage;
-        if (t.tier === 3) {
-          // 25% crit chance (3x damage)
+        if (t.tier === 3 && t.branch !== 'b') {
+          // Executioner branch only: 25% crit chance (3x damage)
           if (this.rng() < 0.25) {
             damageAmount *= 3;
           }
@@ -626,7 +645,7 @@ export class Engine {
           }
         }
 
-        this.damage(target, damageAmount, t.kind, t.tier, events);
+        this.damage(target, damageAmount, t.kind, t.tier, events, t.branch);
         continue;
       }
 
@@ -646,6 +665,7 @@ export class Engine {
         burnMs: stats.burnMs ?? 0,
         slowFactor: stats.slowFactor ?? 1,
         slowMs: stats.slowMs ?? 0,
+        towerBranch: t.branch,
       };
       this.projectiles.push(projectile);
       events.push({
@@ -658,7 +678,14 @@ export class Engine {
     }
   }
 
-  private damage(e: EnemyState, amount: number, towerKind: TowerKind, tier: number, events: TickEvent[]): void {
+  private damage(
+    e: EnemyState,
+    amount: number,
+    towerKind: TowerKind,
+    tier: number,
+    events: TickEvent[],
+    branch?: TowerBranchId,
+  ): void {
     if (e.dead || e.leaked) return;
 
     // Determine damage type from tower kind
@@ -716,11 +743,13 @@ export class Engine {
       e.hp -= appliedDmg;
     }
 
-    // Water specialization (tier 3): every 4th hit freeze for 1500ms
+    // Water specialization (tier 3): periodic freeze. Frostbite branch
+    // freezes twice as often, trading damage for Slash Shatter setup.
     if (towerKind === 'water' && tier === 3) {
+      const freezeInterval = branch === 'b' ? 2 : 4;
       const hits = (this.waterHits.get(e.id) || 0) + 1;
       this.waterHits.set(e.id, hits);
-      if (hits % 4 === 0) {
+      if (hits % freezeInterval === 0) {
         e.frozenUntilMs = this.elapsed + 1500;
       }
     }

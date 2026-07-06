@@ -64,10 +64,20 @@ export interface TowerTierStats {
   slowMs?: number;
 }
 
+export type TowerBranchId = 'a' | 'b';
+
+export interface TowerBranchDef {
+  name: string;
+  description: string;
+  stats: TowerTierStats;
+}
+
 export interface TowerDef {
   kind: TowerKind;
   name: string;
   tiers: [TowerTierStats, TowerTierStats, TowerTierStats];
+  /** Tier-3 specialization choice. Branch 'a' always equals tiers[2]. */
+  branches?: Record<TowerBranchId, TowerBranchDef>;
 }
 
 export interface EnemyDef {
@@ -179,6 +189,8 @@ export interface TowerState {
   /** total gold spent on this tower (for sell refunds) */
   invested: number;
   disabledUntilMs: number;
+  /** tier-3 specialization; undefined until chosen, meaningless before tier 3 */
+  branch?: TowerBranchId;
 }
 
 export interface LavaPoolState {

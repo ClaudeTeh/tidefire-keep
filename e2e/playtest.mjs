@@ -145,6 +145,29 @@ try {
   const fireId = (await tf('towers()')).find((t) => t.kind === 'fire').id;
   check(await tf(`upgradeTower(${fireId})`), 'fire tower upgraded to tier 2');
 
+  // ---------- tier-3 branch choice UI (guards the HUD wiring against id rot) ----------
+  console.log('tier-3 branch choice UI');
+  await page.mouse.click(box.x + 6 * 64 + 32, box.y + 4 * 64 + 32); // select the fire tower
+  await page.waitForTimeout(100);
+  check(await page.getByTestId('branch-a').isVisible(), 'branch choice A visible at tier 2');
+  check(await page.getByTestId('branch-b').isVisible(), 'branch choice B visible at tier 2');
+  const branchAText = await page.getByTestId('branch-a').innerText();
+  const branchBText = await page.getByTestId('branch-b').innerText();
+  check(branchAText.includes('Inferno'), `branch A labeled correctly (got "${branchAText}")`);
+  check(branchBText.includes('Wildfire'), `branch B labeled correctly (got "${branchBText}")`);
+
+  // Directly exercise the branch upgrade through the same API path the HUD
+  // button calls, on a fresh affordable tower (fire tower above may not have
+  // enough gold banked yet at this point in the playthrough).
+  const rSlashForBranch = await tf('placeTower(\'slash\', 10, 4)');
+  if (rSlashForBranch.ok) {
+    const slashId = (await tf('towers()')).find((t) => t.col === 10 && t.row === 4).id;
+    await tf(`upgradeTower(${slashId})`);
+    const branchOk = await tf(`upgradeTower(${slashId}, 'b')`);
+    const slashAfter = (await tf('towers()')).find((t) => t.id === slashId);
+    check(branchOk && slashAfter.tier === 3, 'branch upgrade reaches tier 3 via API');
+  }
+
   // ---------- run to boss wave (5) and win map 1 ----------
   console.log('running waves to victory (speed 8x)');
   // reinforce: a lane of slash near the outpost approach, retried each pass

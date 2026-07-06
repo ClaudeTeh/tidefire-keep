@@ -2,7 +2,7 @@
 // this module fills it, wires callbacks, and swaps sections per phase.
 // Text updates are diffed so the 100ms refresh loop never churns the DOM.
 
-import type { EnemyKind, TargetPriority, TowerKind } from '../core/types';
+import type { EnemyKind, TargetPriority, TowerBranchId, TowerKind } from '../core/types';
 import { TOWERS } from '../config/towers';
 import { TOWER_KINDS } from './assets';
 import { isMuted, toggleMuted, unlockAudio } from './sfx';
@@ -32,6 +32,7 @@ export interface GameHudCallbacks {
   onToggleSpeed(): void;
   onTogglePause(): void;
   onUpgrade(): void;
+  onChooseBranch(branch: TowerBranchId): void;
   onSell(): void;
   onPriority(): void;
   onRetry(): void;
@@ -58,6 +59,13 @@ export interface SelectionInfo {
   affordable: boolean;
   refund: number;
   priority: TargetPriority;
+  /** Active tier-3 specialization name, if chosen. */
+  branchName?: string;
+  /** Present only when the next upgrade is the tier2->3 branch choice. */
+  branchChoice?: {
+    a: { name: string; description: string; cost: number; affordable: boolean };
+    b: { name: string; description: string; cost: number; affordable: boolean };
+  };
 }
 
 function el<T extends HTMLElement>(id: string): T {
@@ -169,6 +177,8 @@ class Hud {
       muteBtn.textContent = toggleMuted() ? '🔇' : '🔊';
     };
     el('upgrade-tower').onclick = () => cb.onUpgrade();
+    el('branch-a').onclick = () => cb.onChooseBranch('a');
+    el('branch-b').onclick = () => cb.onChooseBranch('b');
     el('sell-tower').onclick = () => cb.onSell();
     el('priority-toggle').onclick = () => cb.onPriority();
     el('retry').onclick = () => cb.onRetry();
@@ -264,14 +274,31 @@ class Hud {
     }
     panel.classList.remove('hidden');
     setText(el('tp-name'), info.name);
-    setText(el('tp-tier'), `Tier ${info.tier} / 3`);
+    setText(el('tp-tier'), info.branchName ? `Tier ${info.tier} / 3 — ${info.branchName}` : `Tier ${info.tier} / 3`);
     const up = el<HTMLButtonElement>('upgrade-tower');
-    if (info.upgradeCost === null) {
-      setText(up, 'Max Tier');
-      up.disabled = true;
+    const choice = el('branch-choice');
+    if (info.branchChoice) {
+      up.classList.add('hidden');
+      choice.classList.remove('hidden');
+      for (const id of ['a', 'b'] as const) {
+        const b = info.branchChoice[id];
+        const btn = el<HTMLButtonElement>(`branch-${id}`);
+        btn.innerHTML =
+          `<span class="bn-name">${b.name}</span>` +
+          `<span class="bn-desc">${b.description}</span>` +
+          `<span class="bn-cost">${b.cost}g</span>`;
+        btn.disabled = !b.affordable;
+      }
     } else {
-      setText(up, `Upgrade (${info.upgradeCost}g)`);
-      up.disabled = !info.affordable;
+      choice.classList.add('hidden');
+      up.classList.remove('hidden');
+      if (info.upgradeCost === null) {
+        setText(up, 'Max Tier');
+        up.disabled = true;
+      } else {
+        setText(up, `Upgrade (${info.upgradeCost}g)`);
+        up.disabled = !info.affordable;
+      }
     }
     setText(el('sell-tower'), `Sell (+${info.refund}g)`);
     setText(el('priority-toggle'), `Target: ${PRIORITY_LABEL[info.priority]}`);
