@@ -1,0 +1,15 @@
+# Tidefire Keep
+
+Tidefire Keep is a browser-based, top-down 2D tower defense game set in a poisonous swamp bordering a goblin cave. The player defends an outpost (House prop) from waves of goblins pouring out of a Cave Entrance, by placing elemental towers on a grid.
+
+## Information & Architecture
+
+- **Engine & Core**: Written in TypeScript using Phaser 3 and easystar.js for grid A* pathfinding.
+- **Towers**: 3 elements: Fire (damage + burn DoT), Water (splash + slow debuff), and Slash (cheap physical damage).
+- **Maps**: 3 handcrafted layouts moving visually from the swamp to the rocky approach and cave depths.
+- **Enemies**: 3 standard goblin types (Male, Female, Chief) and 3 bosses (Giant Goblin, Viking Leader, Caveman Boss) that appear every 5th wave.
+
+## Links
+
+- [Game Source](https://github.com/claudeteh/tidefire-keep)
+- [Design Specification](file:///Users/justindev/Documents/tidefire-keep/docs/superpowers/specs/2026-07-02-tidefire-keep-design.md)

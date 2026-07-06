@@ -14,10 +14,14 @@ export function composeWave(
   wave: WaveDef,
   enemyDefs: Record<EnemyKind, EnemyDef>,
   rng: Rng,
+  waveNumber: number = 3,
 ): EnemyKind[] {
-  const candidates = (Object.values(enemyDefs) as EnemyDef[]).filter(
-    (d) => d.mixWeight > 0 && d.budgetCost > 0,
-  );
+  const candidates = (Object.values(enemyDefs) as EnemyDef[]).filter((d) => {
+    if (d.mixWeight <= 0 || d.budgetCost <= 0) return false;
+    const specialKinds = ['flying-goblin', 'goblin-shaman', 'armored-crusader', 'goblin-trapper'];
+    if (waveNumber < 3 && specialKinds.includes(d.kind)) return false;
+    return true;
+  });
   const result: EnemyKind[] = [];
   let remaining = wave.budget;
   for (;;) {

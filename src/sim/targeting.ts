@@ -1,7 +1,4 @@
-// Target selection per tower priority. Range is Euclidean distance in cell
-// units from the tower's cell to the enemy's fractional cell position.
-
-import type { EnemyState, TowerState } from '../core/types';
+import type { EnemyState, TowerState, EnemyDef, EnemyKind } from '../core/types';
 
 /**
  * Pick a target for `tower` among living `enemies` within `rangeCells`.
@@ -18,6 +15,7 @@ export function pickTarget(
   tower: TowerState,
   rangeCells: number,
   pathDistance: (e: EnemyState) => number,
+  enemyDefs?: Record<EnemyKind, EnemyDef>,
 ): EnemyState | null {
   let best: EnemyState | null = null;
   let bestKey = 0;
@@ -25,6 +23,12 @@ export function pickTarget(
 
   for (const e of enemies) {
     if (e.dead || e.leaked) continue;
+
+    // Slash towers cannot target flying enemies
+    if (tower.kind === 'slash' && enemyDefs && enemyDefs[e.kind]?.flying) {
+      continue;
+    }
+
     const dx = e.x - tower.cell.col;
     const dy = e.y - tower.cell.row;
     if (dx * dx + dy * dy > rangeCells * rangeCells) continue;
@@ -52,3 +56,4 @@ export function pickTarget(
   }
   return best;
 }
+

@@ -5,7 +5,7 @@ import { ENEMIES } from '../src/config/enemies';
 import { MAPS, MAP_SWAMP } from '../src/config/maps';
 import { BOSS_KINDS, type EnemyKind } from '../src/core/types';
 
-const GOBLINS: EnemyKind[] = ['goblin-male', 'goblin-female', 'goblin-chief'];
+const GOBLINS: EnemyKind[] = ['goblin-male', 'goblin-female', 'goblin-chief', 'flying-goblin', 'goblin-shaman', 'armored-crusader', 'goblin-trapper'];
 
 describe('composeWave', () => {
   it('respects the budget and fills it as far as possible', () => {
@@ -50,12 +50,13 @@ describe('composeWave', () => {
 
 describe('wave helpers', () => {
   it('waveCount reports each map length', () => {
-    expect(MAPS.map(waveCount)).toEqual([10, 12, 15]);
+    expect(MAPS.map(waveCount)).toEqual([15, 15, 20]);
   });
 
   it('isBossWave matches the wave table', () => {
     expect(isBossWave(MAP_SWAMP, 5)).toBe(true);
     expect(isBossWave(MAP_SWAMP, 10)).toBe(true);
+    expect(isBossWave(MAP_SWAMP, 15)).toBe(true);
     expect(isBossWave(MAP_SWAMP, 4)).toBe(false);
     expect(isBossWave(MAP_SWAMP, 99)).toBe(false);
   });

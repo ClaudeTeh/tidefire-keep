@@ -40,7 +40,14 @@ export class BootScene extends Phaser.Scene {
     for (const file of allPropFiles()) this.load.image(propKey(file), `props/${file}`);
     for (const kind of TOWER_KINDS) this.load.image(iconKey(kind), `icons/${kind}.png`);
 
+    this.load.image('meteor-projectile', 'icons/meteor.png');
+
+    const specialKinds = ['flying-goblin', 'goblin-shaman', 'armored-crusader', 'goblin-trapper'];
     for (const kind of ENEMY_KINDS) {
+      if (specialKinds.includes(kind)) {
+        this.load.image(kind, `enemies/${kind}.png`);
+        continue;
+      }
       for (const dir of WALK_DIRS) {
         for (let i = 0; i < WALK_FRAMES; i++) {
           this.load.image(enemyFrameKey(kind, `walk-${dir}`, i), `enemies/${kind}/walk-${dir}_${pad2(i)}.png`);
@@ -63,6 +70,9 @@ export class BootScene extends Phaser.Scene {
       hud.showBootError(this.loadFailures);
       return; // stay in 'boot' phase; the error panel is the terminal state
     }
+    const loading = document.getElementById('loading');
+    if (loading) loading.classList.add('hidden');
+
     this.registerAnims();
     this.scene.start('menu');
   }
@@ -71,7 +81,9 @@ export class BootScene extends Phaser.Scene {
     const frames = (make: (i: number) => string, count: number) =>
       Array.from({ length: count }, (_, i) => ({ key: make(i) }));
 
+    const specialKinds = ['flying-goblin', 'goblin-shaman', 'armored-crusader', 'goblin-trapper'];
     for (const kind of ENEMY_KINDS) {
+      if (specialKinds.includes(kind)) continue;
       for (const dir of WALK_DIRS) {
         this.anims.create({
           key: enemyAnimKey(kind, `walk-${dir}`),

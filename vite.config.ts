@@ -5,5 +5,6 @@ export default defineConfig({
   preview: { port: 5199 },
   build: {
     chunkSizeWarningLimit: 1600, // phaser is one big chunk
+    sourcemap: true,
   },
 });

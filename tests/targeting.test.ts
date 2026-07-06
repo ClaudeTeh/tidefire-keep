@@ -17,6 +17,9 @@ function enemy(id: number, hp: number, x: number, y: number, dead = false): Enem
     burnDps: 0,
     dead,
     leaked: false,
+    frozenUntilMs: 0,
+    enrageTriggered: false,
+    activeSpells: { meteorCooldownMs: 0, reinforceCooldownMs: 0 },
   };
 }
 
@@ -29,8 +32,10 @@ function tower(priority: TargetPriority): TowerState {
     priority,
     cooldownRemainingMs: 0,
     invested: 50,
+    disabledUntilMs: 0,
   };
 }
+
 
 describe('pickTarget', () => {
   // remaining path distance keyed by enemy id

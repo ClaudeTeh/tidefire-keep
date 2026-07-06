@@ -3,6 +3,7 @@
 
 import type {
   Cell,
+  DamageType,
   EnemyDef,
   EnemyKind,
   EnemyState,
@@ -12,8 +13,10 @@ import type {
   TowerDef,
   TowerKind,
   TowerState,
+  LavaPoolState,
+  BlockadeState,
 } from '../core/types';
-import { CELL_PX } from '../core/types';
+import { CELL_PX, BOSS_KINDS, ELEMENTAL_MULTIPLIERS } from '../core/types';
 import { Economy } from './economy';
 import { PathGrid } from './PathGrid';
 import { mulberry32 } from './rng';
@@ -25,6 +28,7 @@ export interface ProjectileState {
   id: number;
   towerId: number;
   towerKind: TowerKind;
+  towerTier: number;
   targetId: number;
   fromCell: Cell;
   arrivesAtMs: number;
@@ -39,12 +43,19 @@ export interface ProjectileState {
 export type TickEvent =
   | { type: 'spawn'; enemyId: number; kind: EnemyKind }
   | { type: 'shot'; towerId: number; towerKind: TowerKind; targetId: number; projectileId?: number }
-  | { type: 'hit'; enemyId: number; damage: number; towerKind: TowerKind }
+  | { type: 'hit'; enemyId: number; damage: number; towerKind: TowerKind; tier: number }
   | { type: 'death'; enemyId: number; kind: EnemyKind; bounty: number }
   | { type: 'leak'; enemyId: number; kind: EnemyKind; livesCost: number }
   | { type: 'wave-cleared'; wave: number; bonus: number }
   | { type: 'victory' }
-  | { type: 'defeat' };
+  | { type: 'defeat' }
+  | { type: 'meteor'; col: number; row: number }
+  | { type: 'screen-shake' }
+  | { type: 'blockade-spawn'; id: number; col: number; row: number }
+  | { type: 'blockade-hit'; id: number; hp: number }
+  | { type: 'blockade-destroy'; id: number }
+  | { type: 'heal-pulse'; enemyId: number; x: number; y: number }
+  | { type: 'tower-disabled'; towerId: number; durationMs: number };
 
 export type Outcome = 'playing' | 'victory' | 'defeat';
 
@@ -60,6 +71,8 @@ export class Engine {
   readonly towers: TowerState[] = [];
   readonly enemies: EnemyState[] = [];
   readonly projectiles: ProjectileState[] = [];
+  readonly lavaPools: LavaPoolState[] = [];
+  readonly blockades: BlockadeState[] = [];
 
   private readonly towerDefs: Record<TowerKind, TowerDef>;
   private readonly enemyDefs: Record<EnemyKind, EnemyDef>;
@@ -75,6 +88,22 @@ export class Engine {
   private nextId = 1;
   private result: Outcome = 'playing';
 
+  private readonly rng: () => number;
+  public meteorCooldownMs = 0;
+  public reinforceCooldownMs = 0;
+
+  get meteorCooldown(): number {
+    return this.meteorCooldownMs;
+  }
+
+  get reinforceCooldown(): number {
+    return this.reinforceCooldownMs;
+  }
+  private readonly waterHits = new Map<number, number>();
+  private readonly enemyAbilityTimers = new Map<number, { healerRemainingMs: number; trapperRemainingMs: number }>();
+  private readonly vikingSpawnTriggers = new Map<number, { hp75: boolean; hp35: boolean }>();
+  private pendingEvents: TickEvent[] = [];
+
   constructor(
     map: MapDef,
     towerDefs: Record<TowerKind, TowerDef>,
@@ -87,7 +116,8 @@ export class Engine {
     this.grid = new PathGrid(map);
     this.economy = new Economy(map.startingGold, map.startingLives);
     const rng = mulberry32(seed);
-    this.composedWaves = map.waves.map((w) => composeWave(w, enemyDefs, rng));
+    this.composedWaves = map.waves.map((w, idx) => composeWave(w, enemyDefs, rng, idx + 1));
+    this.rng = rng;
   }
 
   // ---- getters the UI needs ----
@@ -145,6 +175,7 @@ export class Engine {
       priority: 'first',
       cooldownRemainingMs: 0,
       invested: cost,
+      disabledUntilMs: 0,
     });
 
     // Re-path enemies whose remaining route crosses the new tower's cell.
@@ -213,18 +244,85 @@ export class Engine {
     return true;
   }
 
+  // ---- active player spells ----
+
+  castMeteor(col: number, row: number): TickEvent[] {
+    const events: TickEvent[] = [];
+    events.push({ type: 'meteor', col, row });
+    events.push({ type: 'screen-shake' });
+
+    // Deals 300 damage in a 2-cell radius
+    for (const e of this.enemies) {
+      if (e.dead || e.leaked) continue;
+      const dist = Math.hypot(e.x - col, e.y - row);
+      if (dist <= 2) {
+        this.damage(e, 300, 'fire', 3, events);
+      }
+    }
+
+    this.meteorCooldownMs = 10000; // set global cooldown to 10s
+    for (const e of this.enemies) {
+      if (!e.dead && !e.leaked) {
+        e.activeSpells.meteorCooldownMs = 10000;
+      }
+    }
+
+    this.pendingEvents.push(...events);
+    return events;
+  }
+
+  castReinforce(col: number, row: number): TickEvent[] {
+    const events: TickEvent[] = [];
+    const blockade = {
+      id: this.nextId++,
+      col,
+      row,
+      hp: 200,
+      maxHp: 200,
+    };
+    this.blockades.push(blockade);
+    events.push({ type: 'blockade-spawn', id: blockade.id, col, row });
+
+    this.reinforceCooldownMs = 15000; // set global cooldown to 15s
+    for (const e of this.enemies) {
+      if (!e.dead && !e.leaked) {
+        e.activeSpells.reinforceCooldownMs = 15000;
+      }
+    }
+
+    this.pendingEvents.push(...events);
+    return events;
+  }
+
   // ---- the tick ----
 
   tick(dtMs: number): TickEvent[] {
     if (this.result !== 'playing' || dtMs <= 0) return [];
-    const events: TickEvent[] = [];
+
+    // Decay global spell cooldowns
+    this.meteorCooldownMs = Math.max(0, this.meteorCooldownMs - dtMs);
+    this.reinforceCooldownMs = Math.max(0, this.reinforceCooldownMs - dtMs);
+
+    const events: TickEvent[] = [...this.pendingEvents];
+    this.pendingEvents = [];
     this.elapsed += dtMs;
 
     this.processSpawns(events);
     this.moveEnemies(dtMs, events);
+    this.processEnemyAbilities(dtMs, events);
+    this.updateBlockades(dtMs, events);
     this.applyBurns(dtMs, events);
+    this.updateLavaPools(dtMs, events);
     this.resolveProjectiles(events);
     this.fireTowers(dtMs, events);
+
+    // Update activeSpells cooldowns on all enemy states
+    for (const e of this.enemies) {
+      if (e.dead || e.leaked) continue;
+      e.activeSpells.meteorCooldownMs = Math.max(0, e.activeSpells.meteorCooldownMs - dtMs);
+      e.activeSpells.reinforceCooldownMs = Math.max(0, e.activeSpells.reinforceCooldownMs - dtMs);
+    }
+
     this.cleanup();
     this.checkWaveAndOutcome(events);
     return events;
@@ -236,6 +334,7 @@ export class Engine {
       const def = this.enemyDefs[kind];
       const full = this.grid.pathFromSpawn();
       if (!full) continue; // invariant: canPlace keeps this non-null
+      const isFlying = def.flying && this.currentWaveNumber >= 3;
       const enemy: EnemyState = {
         id: this.nextId++,
         kind,
@@ -243,15 +342,25 @@ export class Engine {
         maxHp: def.hp,
         x: this.map.spawn.col,
         y: this.map.spawn.row,
-        path: full.slice(1), // cells still to visit (excludes the spawn cell)
+        path: isFlying ? [{ col: this.map.outpost.col, row: this.map.outpost.row }] : full.slice(1),
         slowUntilMs: 0,
         slowFactor: 1,
         burnUntilMs: 0,
         burnDps: 0,
         dead: false,
         leaked: false,
+        frozenUntilMs: 0,
+        enrageTriggered: false,
+        activeSpells: {
+          meteorCooldownMs: this.meteorCooldownMs,
+          reinforceCooldownMs: this.reinforceCooldownMs,
+        },
+        // Initialize shield for armored enemies
+        shield: def.armored ? 50 : undefined,
+        maxShield: def.armored ? 50 : undefined,
       };
       this.enemies.push(enemy);
+      this.enemyAbilityTimers.set(enemy.id, { healerRemainingMs: 3000, trapperRemainingMs: 8000 });
       events.push({ type: 'spawn', enemyId: enemy.id, kind });
     }
   }
@@ -259,9 +368,25 @@ export class Engine {
   private moveEnemies(dtMs: number, events: TickEvent[]): void {
     for (const e of this.enemies) {
       if (e.dead || e.leaked) continue;
+
+      // Check frozen state (skips tick movement)
+      if (this.elapsed < e.frozenUntilMs) continue;
+
+      // Check blockade on current cell
+      const ecol = Math.round(e.x);
+      const erow = Math.round(e.y);
+      const hasBlockade = this.blockades.some((b) => b.col === ecol && b.row === erow && b.hp > 0);
+      if (hasBlockade) continue;
+
       const def = this.enemyDefs[e.kind];
       const slowed = this.elapsed < e.slowUntilMs ? e.slowFactor : 1;
-      let budget = (def.speedCellsPerSec * slowed * dtMs) / 1000;
+
+      let baseSpeed = def.speedCellsPerSec;
+      if (e.enrageTriggered) {
+        baseSpeed *= 1.4; // speed increases by 40%
+      }
+
+      let budget = (baseSpeed * slowed * dtMs) / 1000;
       while (budget > 0 && e.path.length > 0) {
         const next = e.path[0];
         const dx = next.col - e.x;
@@ -286,11 +411,127 @@ export class Engine {
     }
   }
 
+  private processEnemyAbilities(dtMs: number, events: TickEvent[]): void {
+    if (this.currentWaveNumber < 3) return;
+    for (const e of this.enemies) {
+      if (e.dead || e.leaked) continue;
+      const def = this.enemyDefs[e.kind];
+      const timers = this.enemyAbilityTimers.get(e.id);
+      if (!timers) continue;
+
+      // Shaman (healer): Every 3000ms, heals surrounding enemies within 1.5 cells for 40 HP
+      if (def.healer) {
+        timers.healerRemainingMs -= dtMs;
+        if (timers.healerRemainingMs <= 0) {
+          timers.healerRemainingMs = 3000;
+          this.healSurroundingEnemies(e, events);
+        }
+      }
+
+      // Trapper: Every 8000ms, disables a random tower within 2 cells for 4000ms
+      if (def.trapper) {
+        timers.trapperRemainingMs -= dtMs;
+        if (timers.trapperRemainingMs <= 0) {
+          timers.trapperRemainingMs = 8000;
+          this.disableTowerNearby(e, events);
+        }
+      }
+    }
+  }
+
+  private healSurroundingEnemies(healer: EnemyState, events: TickEvent[]): void {
+    const radius = 1.5;
+    let healedAny = false;
+    for (const e of this.enemies) {
+      if (e.dead || e.leaked) continue;
+      const dist = Math.hypot(e.x - healer.x, e.y - healer.y);
+      if (dist <= radius) {
+        const healAmount = Math.min(40, e.maxHp - e.hp);
+        if (healAmount > 0) {
+          e.hp += healAmount;
+          healedAny = true;
+        }
+      }
+    }
+    if (healedAny) {
+      events.push({ type: 'heal-pulse', enemyId: healer.id, x: healer.x, y: healer.y });
+    }
+  }
+
+  private disableTowerNearby(trapper: EnemyState, events: TickEvent[]): void {
+    const radius = 2;
+    const candidates = this.towers.filter((t) => {
+      const dx = t.cell.col - trapper.x;
+      const dy = t.cell.row - trapper.y;
+      return Math.hypot(dx, dy) <= radius;
+    });
+
+    if (candidates.length > 0) {
+      const idx = Math.floor(this.rng() * candidates.length);
+      const chosen = candidates[idx];
+      chosen.disabledUntilMs = this.elapsed + 4000;
+      events.push({ type: 'tower-disabled', towerId: chosen.id, durationMs: 4000 });
+    }
+  }
+
+  private updateBlockades(dtMs: number, events: TickEvent[]): void {
+    for (const blockade of this.blockades) {
+      if (blockade.hp <= 0) continue;
+
+      const combatants = this.enemies.filter(
+        (e) => !e.dead && !e.leaked && Math.round(e.x) === blockade.col && Math.round(e.y) === blockade.row
+      );
+
+      if (combatants.length === 0) continue;
+
+      let totalDamageToBlockade = 0;
+      for (const e of combatants) {
+        totalDamageToBlockade += (25 * dtMs) / 1000;
+        this.damage(e, (10 * dtMs) / 1000, 'slash', 1, events);
+      }
+
+      blockade.hp = Math.max(0, blockade.hp - totalDamageToBlockade);
+      events.push({ type: 'blockade-hit', id: blockade.id, hp: blockade.hp });
+
+      if (blockade.hp <= 0) {
+        events.push({ type: 'blockade-destroy', id: blockade.id });
+      }
+    }
+
+    for (let i = this.blockades.length - 1; i >= 0; i--) {
+      if (this.blockades[i].hp <= 0) {
+        this.blockades.splice(i, 1);
+      }
+    }
+  }
+
   private applyBurns(dtMs: number, events: TickEvent[]): void {
     for (const e of this.enemies) {
       if (e.dead || e.leaked || e.burnDps <= 0 || this.elapsed >= e.burnUntilMs) continue;
       e.hp -= (e.burnDps * dtMs) / 1000;
+      this.onHpChanged(e, events);
       if (e.hp <= 0) this.kill(e, events);
+    }
+  }
+
+  private updateLavaPools(dtMs: number, events: TickEvent[]): void {
+    for (const pool of this.lavaPools) {
+      if (this.elapsed >= pool.expiresAtMs) continue;
+      const damageThisTick = (pool.damagePerSec * dtMs) / 1000;
+      for (const e of this.enemies) {
+        if (e.dead || e.leaked) continue;
+        const ecol = Math.round(e.x);
+        const erow = Math.round(e.y);
+        if (ecol === pool.col && erow === pool.row) {
+          this.damage(e, damageThisTick, 'fire', 3, events);
+        }
+      }
+    }
+
+    for (let i = this.lavaPools.length - 1; i >= 0; i--) {
+      if (this.elapsed >= this.lavaPools[i].expiresAtMs) {
+        this.lavaPools.splice(i, 1);
+      }
     }
   }
 
@@ -309,12 +550,23 @@ export class Engine {
         for (const e of this.enemies) {
           if (e.dead || e.leaked) continue;
           if (Math.hypot(e.x - cx, e.y - cy) > p.splashCells) continue;
-          this.damage(e, p.damage, p.towerKind, events);
+          this.damage(e, p.damage, p.towerKind, p.towerTier, events);
           if (!e.dead && p.slowFactor < 1) this.applySlow(e, p.slowFactor, p.slowMs);
         }
       } else {
-        this.damage(target, p.damage, p.towerKind, events);
+        this.damage(target, p.damage, p.towerKind, p.towerTier, events);
         if (!target.dead && p.burnDps > 0) this.applyBurn(target, p.burnDps, p.burnMs);
+
+        // Fire specialization (tier 3): Spawn a Lava Pool
+        if (p.towerKind === 'fire' && p.towerTier === 3) {
+          this.lavaPools.push({
+            id: this.nextId++,
+            col: Math.round(target.x),
+            row: Math.round(target.y),
+            expiresAtMs: this.elapsed + 3000,
+            damagePerSec: 30,
+          });
+        }
       }
     }
   }
@@ -340,15 +592,41 @@ export class Engine {
     for (const t of this.towers) {
       t.cooldownRemainingMs = Math.max(0, t.cooldownRemainingMs - dtMs);
       if (t.cooldownRemainingMs > 0) continue;
+
+      // Skip if disabled (e.g. via trapper or enrage)
+      if (this.elapsed < t.disabledUntilMs) continue;
+
       const stats = this.towerDefs[t.kind].tiers[t.tier - 1];
-      const target = pickTarget(this.enemies, t, stats.rangeCells, (e) => this.pathDistance(e));
+      const targetEnemyDefs = { ...this.enemyDefs };
+      if (this.currentWaveNumber < 3) {
+        for (const k of Object.keys(targetEnemyDefs) as EnemyKind[]) {
+          targetEnemyDefs[k] = { ...targetEnemyDefs[k], flying: false };
+        }
+      }
+      const target = pickTarget(this.enemies, t, stats.rangeCells, (e) => this.pathDistance(e), targetEnemyDefs);
       if (!target) continue;
       t.cooldownRemainingMs = stats.cooldownMs;
 
       if (t.kind === 'slash') {
         // Slash hits instantly — no projectile.
         events.push({ type: 'shot', towerId: t.id, towerKind: t.kind, targetId: target.id });
-        this.damage(target, stats.damage, t.kind, events);
+
+        let damageAmount = stats.damage;
+        if (t.tier === 3) {
+          // 25% crit chance (3x damage)
+          if (this.rng() < 0.25) {
+            damageAmount *= 3;
+          }
+          // 5% chance to instantly execute non-boss units under 20% HP
+          const isBoss = BOSS_KINDS.includes(target.kind);
+          if (!isBoss && target.hp < target.maxHp * 0.2) {
+            if (this.rng() < 0.05) {
+              damageAmount = target.hp; // dealt damage equals remaining HP to execute
+            }
+          }
+        }
+
+        this.damage(target, damageAmount, t.kind, t.tier, events);
         continue;
       }
 
@@ -358,6 +636,7 @@ export class Engine {
         id: this.nextId++,
         towerId: t.id,
         towerKind: t.kind,
+        towerTier: t.tier,
         targetId: target.id,
         fromCell: { ...t.cell },
         arrivesAtMs: this.elapsed + travelMs,
@@ -379,11 +658,123 @@ export class Engine {
     }
   }
 
-  private damage(e: EnemyState, amount: number, towerKind: TowerKind, events: TickEvent[]): void {
+  private damage(e: EnemyState, amount: number, towerKind: TowerKind, tier: number, events: TickEvent[]): void {
     if (e.dead || e.leaked) return;
-    e.hp -= amount;
-    events.push({ type: 'hit', enemyId: e.id, damage: amount, towerKind });
+
+    // Determine damage type from tower kind
+    const damageType = this.getDamageType(towerKind);
+    
+    // Get elemental multiplier from centralized table
+    const multipliers = ELEMENTAL_MULTIPLIERS[e.kind] || {};
+    let multiplier = multipliers[damageType] ?? 1;
+
+    // Handle armored shield: physical damage hits shield first
+    if (damageType === 'physical' && e.shield !== undefined && e.shield > 0) {
+      const shieldDamage = Math.min(e.shield, amount);
+      e.shield -= shieldDamage;
+      // Only remaining damage goes to HP
+      const remainingDamage = amount - shieldDamage;
+      if (remainingDamage > 0) {
+        e.hp -= remainingDamage * multiplier;
+      }
+    } else {
+      // Normal damage application
+      e.hp -= amount * multiplier;
+    }
+
+    // Water specialization (tier 3): every 4th hit freeze for 1500ms
+    if (towerKind === 'water' && tier === 3) {
+      const hits = (this.waterHits.get(e.id) || 0) + 1;
+      this.waterHits.set(e.id, hits);
+      if (hits % 4 === 0) {
+        e.frozenUntilMs = this.elapsed + 1500;
+      }
+    }
+
+    events.push({ type: 'hit', enemyId: e.id, damage: amount * multiplier, towerKind, tier });
+
+    this.onHpChanged(e, events);
+
     if (e.hp <= 0) this.kill(e, events);
+  }
+
+  /** Map tower kind to damage type for elemental affinity system */
+  private getDamageType(kind: TowerKind): DamageType {
+    switch (kind) {
+      case 'slash': return 'physical';
+      case 'fire': return 'fire';
+      case 'water': return 'water';
+      default: return 'physical';
+    }
+  }
+
+  private onHpChanged(e: EnemyState, events: TickEvent[]): void {
+    if (e.dead || e.leaked) return;
+
+    // 1. Giant & Caveman enrage check (< 50% HP)
+    const isGiantOrCaveman = e.kind === 'boss-giant' || e.kind === 'boss-caveman';
+    if (isGiantOrCaveman && !e.enrageTriggered && e.hp < e.maxHp * 0.5) {
+      e.enrageTriggered = true;
+      for (const t of this.towers) {
+        const dx = t.cell.col - e.x;
+        const dy = t.cell.row - e.y;
+        if (Math.hypot(dx, dy) <= 2) {
+          t.disabledUntilMs = this.elapsed + 3000;
+        }
+      }
+      events.push({ type: 'screen-shake' });
+    }
+
+    // 2. Viking spawn triggers (< 75% and < 35% HP)
+    if (e.kind === 'boss-viking') {
+      let triggers = this.vikingSpawnTriggers.get(e.id);
+      if (!triggers) {
+        triggers = { hp75: false, hp35: false };
+        this.vikingSpawnTriggers.set(e.id, triggers);
+      }
+
+      const hpRatio = e.hp / e.maxHp;
+      let shouldSpawn = false;
+
+      if (hpRatio < 0.75 && !triggers.hp75) {
+        triggers.hp75 = true;
+        shouldSpawn = true;
+      }
+      if (hpRatio < 0.35 && !triggers.hp35) {
+        triggers.hp35 = true;
+        shouldSpawn = true;
+      }
+
+      if (shouldSpawn) {
+        const gruntDef = this.enemyDefs['goblin-male'];
+        for (let i = 0; i < 3; i++) {
+          const grunt: EnemyState = {
+            id: this.nextId++,
+            kind: 'goblin-male',
+            hp: gruntDef.hp,
+            maxHp: gruntDef.hp,
+            x: e.x,
+            y: e.y,
+            path: e.path.slice(),
+            slowUntilMs: 0,
+            slowFactor: 1,
+            burnUntilMs: 0,
+            burnDps: 0,
+            dead: false,
+            leaked: false,
+            frozenUntilMs: 0,
+            enrageTriggered: false,
+            activeSpells: {
+              meteorCooldownMs: this.meteorCooldownMs,
+              reinforceCooldownMs: this.reinforceCooldownMs,
+            },
+          };
+          this.enemies.push(grunt);
+          this.enemyAbilityTimers.set(grunt.id, { healerRemainingMs: 3000, trapperRemainingMs: 8000 });
+          events.push({ type: 'spawn', enemyId: grunt.id, kind: 'goblin-male' });
+        }
+      }
+    }
   }
 
   private kill(e: EnemyState, events: TickEvent[]): void {
@@ -403,7 +794,12 @@ export class Engine {
   private cleanup(): void {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
-      if (e.dead || e.leaked) this.enemies.splice(i, 1);
+      if (e.dead || e.leaked) {
+        this.waterHits.delete(e.id);
+        this.enemyAbilityTimers.delete(e.id);
+        this.vikingSpawnTriggers.delete(e.id);
+        this.enemies.splice(i, 1);
+      }
     }
   }
 

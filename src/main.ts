@@ -9,16 +9,24 @@ import { GameScene } from './game/GameScene';
 
 installHook();
 
-new Phaser.Game({
-  type: Phaser.AUTO, // falls back to Canvas in headless Chromium
-  parent: 'game',
-  width: 1280,
-  height: 640,
-  backgroundColor: '#0d1117',
-  banner: false,
-  audio: { noAudio: true },
-  disableContextMenu: true,
-  scale: { mode: Phaser.Scale.NONE },
-  render: { roundPixels: true },
-  scene: [BootScene, MenuScene, GameScene],
-});
+const startGame = () => {
+  new Phaser.Game({
+    type: Phaser.AUTO, // falls back to Canvas in headless Chromium
+    parent: 'game',
+    width: 1280,
+    height: 640,
+    backgroundColor: '#0d1117',
+    banner: false,
+    audio: { noAudio: true },
+    disableContextMenu: true,
+    scale: { mode: Phaser.Scale.NONE },
+    render: { roundPixels: true },
+    scene: [BootScene, MenuScene, GameScene],
+  });
+};
+
+if (document.readyState === 'complete') {
+  setTimeout(startGame, 50);
+} else {
+  window.addEventListener('load', () => setTimeout(startGame, 50));
+}

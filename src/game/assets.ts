@@ -11,6 +11,10 @@ export const ENEMY_KINDS: EnemyKind[] = [
   'boss-giant',
   'boss-viking',
   'boss-caveman',
+  'flying-goblin',
+  'goblin-shaman',
+  'armored-crusader',
+  'goblin-trapper',
 ];
 
 export const WALK_DIRS = ['down', 'up', 'left', 'right'] as const;
@@ -47,17 +51,30 @@ export const vfxFirstFrame = (name: string): number => VFX_FRAMES[name][0];
 /** One-shot vfx; everything else loops (projectile flight anims). */
 export const VFX_ONESHOT = new Set(['burn', 'splash', 'slash-1', 'slash-2', 'slash-3']);
 
-export const GROUND_TILES = [
-  'ground-01',
-  'ground-02',
-  'ground-03',
-  'ground-05',
-  'ground-09',
-  'ground-13',
-  'ground-21',
-  'ground-33',
-  'ground-45',
-];
+// The swamp tileset is an autotile set: plain light grass, plain dark swamp,
+// and transition tiles that sit on a GRASS cell showing where dark swamp
+// borders it (bands, inner corners, diagonal corner nibs).
+export const GRASS_PLAIN = ['ground-14', 'ground-23'];
+export const SWAMP_PLAIN = ['ground-43', 'ground-52'];
+
+/** Grass-cell transition tile keyed by which neighbors are swamp:
+ *  N/E/S/W = edge neighbor, two letters = both edges, d* = diagonal only. */
+export const SWAMP_EDGE: Record<string, string> = {
+  N: 'ground-20',
+  E: 'ground-24',
+  S: 'ground-26',
+  W: 'ground-22',
+  NE: 'ground-12',
+  NW: 'ground-10',
+  SE: 'ground-18',
+  SW: 'ground-16',
+  dNE: 'ground-07',
+  dNW: 'ground-09',
+  dSE: 'ground-01',
+  dSW: 'ground-03',
+};
+
+export const GROUND_TILES = [...GRASS_PLAIN, ...SWAMP_PLAIN, ...Object.values(SWAMP_EDGE)];
 
 export const TOWER_KINDS: TowerKind[] = ['fire', 'water', 'slash'];
 

@@ -56,6 +56,11 @@ export const MAP_SWAMP: MapDef = {
     w(40, 750, 34),
     w(46, 700, 36),
     w(36, 700, 60, 'boss-viking'),
+    w(56, 700, 38),
+    w(66, 650, 40),
+    w(76, 650, 42),
+    w(86, 600, 44),
+    w(60, 600, 100, 'boss-caveman'),
   ],
   groundSeed: 101,
 };
@@ -116,6 +121,9 @@ export const MAP_ROCKY: MapDef = {
     w(44, 650, 65, 'boss-viking'),
     w(62, 650, 42),
     w(72, 600, 46),
+    w(82, 600, 48),
+    w(92, 550, 50),
+    w(80, 550, 100, 'boss-caveman'),
   ],
   groundSeed: 202,
 };
@@ -189,6 +197,11 @@ export const MAP_CAVE: MapDef = {
     w(84, 600, 48),
     w(92, 550, 50),
     w(72, 550, 100, 'boss-caveman'),
+    w(105, 500, 52),
+    w(120, 500, 54),
+    w(135, 450, 56),
+    w(150, 450, 58),
+    w(120, 400, 200, 'boss-giant'),
   ],
   groundSeed: 303,
 };

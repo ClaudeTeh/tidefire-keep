@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { Engine, type TickEvent } from '../src/sim/engine';
 import { TOWERS } from '../src/config/towers';
 import { ENEMIES } from '../src/config/enemies';
-import type { EnemyDef, EnemyKind, MapDef, TowerDef, TowerKind, WaveDef } from '../src/core/types';
+import { MAP_SWAMP } from '../src/config/maps';
+import type { EnemyDef, EnemyKind, MapDef, TowerDef, TowerKind, WaveDef, EnemyState } from '../src/core/types';
 
 // ---- fixtures ----------------------------------------------------------
 
@@ -303,3 +304,243 @@ describe('Engine combat and waves', () => {
     );
   });
 });
+
+describe('Engine new core simulation rules', () => {
+  it('applies element/damage multipliers correctly', () => {
+    // Test armored-crusader: physical 0.25, fire 1.5, water 1.5, magic 1.5
+    const customEnemies = maleOnly();
+    // Use the actual armored-crusader kind which has proper multipliers
+    const armoredDef = customEnemies['armored-crusader'];
+    const engine = new Engine(testMap([oneGoblinWave]), TOWERS, customEnemies, 1);
+    engine.callNextWave();
+    runUntil(engine, (ev) => has(ev, 'spawn'), 10);
+    const enemy = engine.enemies[0];
+    // Replace with armored-crusader for testing
+    enemy.kind = 'armored-crusader';
+    enemy.maxHp = armoredDef.hp;
+    enemy.hp = armoredDef.hp;
+
+    const events: any[] = [];
+    (engine as any).damage(enemy, 10, 'slash', 1, events);
+    const slashHit = events.find((e) => e.type === 'hit');
+    // Armored: physical = 0.25 => 10 * 0.25 = 2.5
+    expect(slashHit.damage).toBeCloseTo(2.5);
+
+    events.length = 0;
+    (engine as any).damage(enemy, 10, 'fire', 1, events);
+    const fireHit = events.find((e) => e.type === 'hit');
+    // Armored: fire = 1.5 => 10 * 1.5 = 15
+    expect(fireHit.damage).toBeCloseTo(15.0);
+
+    // Test flying-goblin: physical 0 (immune), others 1.0
+    const flyingEnemies = maleOnly();
+    const flyingDef = flyingEnemies['flying-goblin'];
+    const engine2 = new Engine(testMap([oneGoblinWave]), TOWERS, flyingEnemies, 1);
+    engine2.callNextWave();
+    runUntil(engine2, (ev) => has(ev, 'spawn'), 10);
+    const enemy2 = engine2.enemies[0];
+    enemy2.kind = 'flying-goblin';
+    enemy2.maxHp = flyingDef.hp;
+    enemy2.hp = flyingDef.hp;
+
+    events.length = 0;
+    (engine2 as any).wavesStarted = 3;
+    (engine2 as any).damage(enemy2, 10, 'slash', 1, events);
+    const slashHit2 = events.find((e) => e.type === 'hit');
+    // Flying: physical = 0 => 10 * 0 = 0
+    expect(slashHit2.damage).toBe(0);
+  });
+
+  it('executes Shaman healer and Trapper abilities', () => {
+    const customEnemies = maleOnly();
+    customEnemies['goblin-male'].healer = true;
+    customEnemies['goblin-male'].trapper = true;
+    customEnemies['goblin-male'].hp = 100;
+    customEnemies['goblin-male'].speedCellsPerSec = 0;
+
+    const zeroDmgTowers = customTowers((t) => {
+      t.slash.tiers[0].damage = 0;
+    });
+
+    const engine = new Engine(testMap([oneGoblinWave]), zeroDmgTowers, customEnemies, 1);
+    engine.placeTower('slash', { col: 1, row: 2 });
+    engine.callNextWave();
+    (engine as any).wavesStarted = 3;
+    runUntil(engine, (ev) => has(ev, 'spawn'), 10);
+    const enemy = engine.enemies[0];
+    enemy.hp = 50;
+
+    engine.tick(3000);
+    expect(enemy.hp).toBe(90);
+
+    expect(engine.towers[0].disabledUntilMs).toBe(0);
+    engine.tick(5000);
+    expect(engine.towers[0].disabledUntilMs).toBeGreaterThan(8000);
+  });
+
+  it('casts Meteor and Reinforce player spells', () => {
+    const engine = new Engine(testMap([oneGoblinWave]), TOWERS, maleOnly(), 1);
+    engine.callNextWave();
+    runUntil(engine, (ev) => has(ev, 'spawn'), 10);
+    const enemy = engine.enemies[0];
+    enemy.x = 4;
+    enemy.y = 2;
+
+    const meteorEvents = engine.castMeteor(4, 2);
+    expect(meteorEvents.some((e) => e.type === 'meteor')).toBe(true);
+    expect(meteorEvents.some((e) => e.type === 'screen-shake')).toBe(true);
+    expect(enemy.dead).toBe(true);
+
+    const engine2 = new Engine(testMap([oneGoblinWave]), TOWERS, maleOnly(), 1);
+    engine2.callNextWave();
+    runUntil(engine2, (ev) => has(ev, 'spawn'), 10);
+    const enemy2 = engine2.enemies[0];
+    enemy2.x = 2.0;
+    enemy2.y = 2.0;
+    enemy2.path = [{ col: 3, row: 2 }, { col: 9, row: 2 }];
+
+    const reinforceEvents = engine2.castReinforce(2, 2);
+    expect(reinforceEvents.some((e) => e.type === 'blockade-spawn')).toBe(true);
+    expect(engine2.blockades).toHaveLength(1);
+
+    const posBefore = { x: enemy2.x, y: enemy2.y };
+    engine2.tick(100);
+    expect(enemy2.x).toBe(posBefore.x);
+    expect(enemy2.y).toBe(posBefore.y);
+
+    expect(engine2.blockades[0].hp).toBeLessThan(200);
+    expect(enemy2.hp).toBeLessThan(enemy2.maxHp);
+  });
+
+  it('applies Tier 3 Tower Specializations', () => {
+    const towers = customTowers((t) => {
+      t.fire.tiers[2].cooldownMs = 10;
+      t.fire.tiers[2].rangeCells = 10;
+    });
+    const engine = new Engine(testMap([oneGoblinWave]), towers, maleOnly(), 1);
+    engine.placeTower('fire', { col: 4, row: 1 });
+    engine.upgradeTower(engine.towers[0].id);
+    engine.upgradeTower(engine.towers[0].id);
+    engine.callNextWave();
+    runUntil(engine, (ev) => has(ev, 'hit'));
+    expect(engine.lavaPools).toHaveLength(1);
+
+    const towersWater = customTowers((t) => {
+      t.water.tiers[2].rangeCells = 10;
+    });
+    const engineWater = new Engine(testMap([oneGoblinWave]), towersWater, maleOnly(), 1);
+    engineWater.placeTower('water', { col: 4, row: 1 });
+    engineWater.upgradeTower(engineWater.towers[0].id);
+    engineWater.upgradeTower(engineWater.towers[0].id);
+    engineWater.callNextWave();
+    runUntil(engineWater, (ev) => has(ev, 'spawn'), 10);
+    const wEnemy = engineWater.enemies[0];
+    
+    const events: any[] = [];
+    for (let i = 0; i < 4; i++) {
+      (engineWater as any).damage(wEnemy, 1, 'water', 3, events);
+    }
+    expect(wEnemy.frozenUntilMs).toBeGreaterThan(0);
+  });
+
+  it('triggers boss phases correctly', () => {
+    const customEnemies = maleOnly();
+    customEnemies['boss-giant'].hp = 1000;
+    const engine = new Engine(testMap([oneGoblinWave]), TOWERS, customEnemies, 1);
+    engine.placeTower('slash', { col: 4, row: 2 });
+    
+    const giant: EnemyState = {
+      id: 1,
+      kind: 'boss-giant',
+      hp: 1000,
+      maxHp: 1000,
+      x: 4,
+      y: 2,
+      path: [],
+      slowUntilMs: 0,
+      slowFactor: 1,
+      burnUntilMs: 0,
+      burnDps: 0,
+      dead: false,
+      leaked: false,
+      frozenUntilMs: 0,
+      enrageTriggered: false,
+      activeSpells: { meteorCooldownMs: 0, reinforceCooldownMs: 0 }
+    };
+    engine.enemies.push(giant);
+
+    const events: any[] = [];
+    (engine as any).damage(giant, 501, 'fire', 1, events);
+    expect(giant.enrageTriggered).toBe(true);
+    expect(engine.towers[0].disabledUntilMs).toBeGreaterThan(0);
+
+    const engine2 = new Engine(testMap([oneGoblinWave]), TOWERS, customEnemies, 1);
+    const viking: EnemyState = {
+      id: 2,
+      kind: 'boss-viking',
+      hp: 1000,
+      maxHp: 1000,
+      x: 4,
+      y: 2,
+      path: [],
+      slowUntilMs: 0,
+      slowFactor: 1,
+      burnUntilMs: 0,
+      burnDps: 0,
+      dead: false,
+      leaked: false,
+      frozenUntilMs: 0,
+      enrageTriggered: false,
+      activeSpells: { meteorCooldownMs: 0, reinforceCooldownMs: 0 }
+    };
+    engine2.enemies.push(viking);
+
+    events.length = 0;
+    (engine2 as any).damage(viking, 300, 'fire', 1, events);
+    expect(engine2.enemies.filter((e) => e.kind === 'goblin-male')).toHaveLength(3);
+
+    (engine2 as any).damage(viking, 400, 'fire', 1, events);
+    expect(engine2.enemies.filter((e) => e.kind === 'goblin-male')).toHaveLength(6);
+  });
+
+  it('traces gold and placement of water tower', () => {
+    const engine = new Engine(MAP_SWAMP, TOWERS, ENEMIES, 1);
+    console.log('Start gold:', engine.gold);
+    
+    // UI-driven tower placement (slash at 5,4)
+    engine.placeTower('slash', { col: 5, row: 4 });
+    console.log('After placing slash:', engine.gold);
+
+    // placement validation
+    engine.placeTower('slash', { col: 0, row: 3 });
+    engine.placeTower('slash', { col: 0, row: 5 });
+    console.log('After spawn-box:', engine.gold);
+
+    // sell spawn box
+    const toSell = engine.towers.filter((t) => t.cell.col === 0);
+    for (const t of toSell) {
+      engine.sellTower(t.id);
+    }
+    console.log('After sell spawn-box:', engine.gold);
+
+    // place fire tower at 6,4
+    engine.placeTower('fire', { col: 6, row: 4 });
+    console.log('After fire tower:', engine.gold);
+
+    // call wave 1
+    engine.callNextWave();
+    
+    // Tick engine until wave is cleared
+    let ticks = 0;
+    while (engine.waveActive && ticks < 1000) {
+      engine.tick(100);
+      ticks++;
+    }
+    console.log('After wave 1 cleared, active:', engine.waveActive, 'gold:', engine.gold, 'lives:', engine.lives);
+
+    const rWater = engine.placeTower('water', { col: 7, row: 4 });
+    console.log('rWater placement:', rWater);
+    expect(rWater.ok).toBe(true);
+  });
+});
+

@@ -10,6 +10,10 @@ const ENEMY_SHORT: Record<EnemyKind, string> = {
   'goblin-male': 'Grunt',
   'goblin-female': 'Skirmisher',
   'goblin-chief': 'Chief',
+  'flying-goblin': 'Vulture Rider',
+  'goblin-shaman': 'Shaman',
+  'armored-crusader': 'Armored',
+  'goblin-trapper': 'Trapper',
   'boss-giant': 'Giant Goblin',
   'boss-viking': 'Viking Leader',
   'boss-caveman': 'Caveman Boss',
@@ -31,6 +35,7 @@ export interface GameHudCallbacks {
   onPriority(): void;
   onRetry(): void;
   onMenu(): void;
+  onSpell(spell: 'meteor' | 'reinforce' | null): void;
 }
 
 export interface HudStats {
@@ -79,6 +84,7 @@ class Hud {
   private lastPreviewText = '';
   private toastTimer: number | null = null;
   private activeBuild: TowerKind | null = null;
+  private activeSpell: 'meteor' | 'reinforce' | null = null;
   private buildButtonsBuilt = false;
 
   private show(id: string, visible: boolean): void {
@@ -113,6 +119,7 @@ class Hud {
     this.show('hud-bottom', true);
     this.setSelection(null);
     this.setBuildActive(null);
+    this.setSpellActive(null);
     this.lastGold = null;
     this.lastLives = null;
     this.lastPreviewText = '';
@@ -136,6 +143,20 @@ class Hud {
     for (const kind of TOWER_KINDS) {
       el(`build-${kind}`).onclick = () => cb.onBuild(kind);
     }
+    el('spell-meteor').onclick = () => {
+      if (this.activeSpell === 'meteor') {
+        cb.onSpell(null);
+      } else {
+        cb.onSpell('meteor');
+      }
+    };
+    el('spell-reinforce').onclick = () => {
+      if (this.activeSpell === 'reinforce') {
+        cb.onSpell(null);
+      } else {
+        cb.onSpell('reinforce');
+      }
+    };
     el('call-wave').onclick = () => cb.onCallWave();
     el('speed-toggle').onclick = () => cb.onToggleSpeed();
     el('pause-toggle').onclick = () => cb.onTogglePause();
@@ -151,6 +172,34 @@ class Hud {
     this.activeBuild = kind;
     for (const k of TOWER_KINDS) {
       el(`build-${k}`).classList.toggle('active', k === kind);
+    }
+  }
+
+  setSpellActive(spell: 'meteor' | 'reinforce' | null): void {
+    if (this.activeSpell === spell) return;
+    this.activeSpell = spell;
+    el('spell-meteor').classList.toggle('active', spell === 'meteor');
+    el('spell-reinforce').classList.toggle('active', spell === 'reinforce');
+  }
+
+  setSpellCooldowns(meteorCdMs: number, reinforceCdMs: number): void {
+    const metEl = el('cd-meteor');
+    const reEl = el('cd-reinforce');
+    
+    if (meteorCdMs > 0) {
+      setText(metEl, `${Math.ceil(meteorCdMs / 1000)}s`);
+      metEl.classList.remove('hidden');
+    } else {
+      setText(metEl, '');
+      metEl.classList.add('hidden');
+    }
+
+    if (reinforceCdMs > 0) {
+      setText(reEl, `${Math.ceil(reinforceCdMs / 1000)}s`);
+      reEl.classList.remove('hidden');
+    } else {
+      setText(reEl, '');
+      reEl.classList.add('hidden');
     }
   }
 

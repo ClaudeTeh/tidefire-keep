@@ -3,70 +3,147 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Tidefire Keep: Hold the outpost against the goblin tide in this top-down 2D tower defense game." />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏰</text></svg>">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;900&family=Outfit:wght@400;600;800&display=swap" rel="stylesheet">
     <title>Tidefire Keep</title>
     <style>
-      :root {
-        --panel: #131a24;
-        --panel-edge: #2a3547;
-        --ink: #c9d4e3;
-        --ink-dim: #7d8aa0;
-        --gold: #e3b855;
-        --danger: #e06552;
-        --accent: #4fa3c7;
+      #loading {
+        background: linear-gradient(135deg, #090e14 0%, #131d2b 100%);
+        z-index: 100;
+        transition: opacity 0.5s ease;
       }
-      html, body { margin: 0; padding: 0; background: #0d1117; height: 100%; color: var(--ink); }
-      body { font-family: Georgia, 'Times New Roman', serif; }
-      #app { width: 1280px; margin: 0 auto; display: flex; flex-direction: column; min-height: 100%; justify-content: center; }
+      #loading h1 {
+        font-size: 52px; margin: 0; color: var(--gold); letter-spacing: 6px;
+        text-shadow: 0 2px 18px rgba(227, 184, 85, 0.25);
+      }
+      #loading .tagline {
+        color: var(--ink-dim);
+        margin: 0 0 22px;
+        font-style: italic;
+        animation: pulse 1.8s infinite ease-in-out;
+      }
+      .spinner {
+        width: 48px;
+        height: 48px;
+        border: 4px solid rgba(79, 163, 199, 0.15);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+        box-shadow: 0 0 12px rgba(79, 163, 199, 0.3);
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @keyframes pulse { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
+      :root {
+        --panel: rgba(19, 26, 36, 0.88);
+        --panel-edge: rgba(42, 53, 71, 0.6);
+        --ink: #e2ecf8;
+        --ink-dim: #8b9dbb;
+        --gold: #f3ca65;
+        --danger: #ff725c;
+        --accent: #5ec0eb;
+      }
+      html, body { margin: 0; padding: 0; background: radial-gradient(circle at center, #0f172a 0%, #020617 100%); height: 100%; color: var(--ink); }
+      body { font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif; -webkit-font-smoothing: antialiased; }
+      h1, h2, h3, #result-banner, .sname, .stat-label { font-family: 'Cinzel', Georgia, serif; }
+      #app { width: 1280px; margin: 0 auto; display: flex; flex-direction: column; min-height: 100%; justify-content: center; box-shadow: 0 20px 80px rgba(0,0,0,0.6); border-radius: 8px; overflow: hidden; }
       .hidden { display: none !important; }
+      
+      @keyframes pulse-gold {
+        0% { box-shadow: 0 0 4px rgba(243, 202, 101, 0.2), inset 0 0 4px rgba(243, 202, 101, 0.1); border-color: rgba(243, 202, 101, 0.4); }
+        50% { box-shadow: 0 0 16px rgba(243, 202, 101, 0.65), inset 0 0 8px rgba(243, 202, 101, 0.2); border-color: var(--gold); }
+        100% { box-shadow: 0 0 4px rgba(243, 202, 101, 0.2), inset 0 0 4px rgba(243, 202, 101, 0.1); border-color: rgba(243, 202, 101, 0.4); }
+      }
+      @keyframes pulse-cyan {
+        0% { box-shadow: 0 0 4px rgba(0, 229, 255, 0.2), inset 0 0 4px rgba(0, 229, 255, 0.1); border-color: rgba(0, 229, 255, 0.4); }
+        50% { box-shadow: 0 0 16px rgba(0, 229, 255, 0.65), inset 0 0 8px rgba(0, 229, 255, 0.2); border-color: #00e5ff; }
+        100% { box-shadow: 0 0 4px rgba(0, 229, 255, 0.2), inset 0 0 4px rgba(0, 229, 255, 0.1); border-color: rgba(0, 229, 255, 0.4); }
+      }
 
       .hud-bar {
-        background: linear-gradient(180deg, #17202e 0%, var(--panel) 100%);
+        background: var(--panel);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
         border: 1px solid var(--panel-edge);
         display: flex; align-items: center; gap: 16px;
         padding: 8px 14px; box-sizing: border-box;
       }
-      #hud-top { border-bottom: none; border-radius: 8px 8px 0 0; min-height: 52px; }
-      #hud-bottom { border-top: none; border-radius: 0 0 8px 8px; min-height: 76px; }
+      #hud-top { border-bottom: none; border-radius: 12px 12px 0 0; min-height: 52px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+      #hud-bottom { border-top: none; border-radius: 0 0 12px 12px; min-height: 76px; border-top: 1px solid rgba(255,255,255,0.05); }
 
       .stat { display: inline-flex; align-items: baseline; gap: 6px; margin-right: 18px; }
-      .stat-label { color: var(--ink-dim); font-size: 12px; text-transform: uppercase; letter-spacing: 2px; }
-      .stat-value { font-size: 20px; font-weight: bold; min-width: 44px; }
-      #hud-gold { color: var(--gold); }
-      #hud-lives { color: #79c77a; }
+      .stat-label { color: var(--ink-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 2px; font-weight: 600; }
+      .stat-value { font-size: 22px; font-weight: 800; min-width: 44px; letter-spacing: 1px; }
+      #hud-gold { color: var(--gold); text-shadow: 0 0 10px rgba(243, 202, 101, 0.2); }
+      #hud-lives { color: #8ae48c; text-shadow: 0 0 10px rgba(138, 228, 140, 0.2); }
       #hud-wave { color: var(--ink); }
-      @keyframes bump-up { 0% { text-shadow: 0 0 12px currentColor; transform: scale(1.25); } 100% { text-shadow: none; transform: scale(1); } }
-      @keyframes bump-down { 0% { color: var(--danger); transform: scale(1.25); } 100% { transform: scale(1); } }
+      @keyframes bump-up { 0% { text-shadow: 0 0 12px currentColor; transform: scale(1.3); } 100% { text-shadow: none; transform: scale(1); } }
+      @keyframes bump-down { 0% { color: var(--danger); transform: scale(1.3); } 100% { transform: scale(1); } }
       .stat-value { display: inline-block; }
       .stat-value.bump-up { animation: bump-up 0.45s ease-out; }
       .stat-value.bump-down { animation: bump-down 0.45s ease-out; }
 
       #wave-preview { flex: 1; text-align: center; font-size: 13px; color: var(--ink-dim); }
       #wave-preview .chip {
-        display: inline-block; margin: 0 3px; padding: 2px 8px; border-radius: 10px;
-        background: #1d2735; border: 1px solid var(--panel-edge); color: var(--ink); font-size: 12px;
+        display: inline-block; margin: 0 4px; padding: 3px 10px; border-radius: 20px;
+        background: rgba(29, 39, 53, 0.6); border: 1px solid var(--panel-edge); color: var(--ink); font-size: 12px;
+        font-weight: 600; box-shadow: inset 0 1px 2px rgba(255,255,255,0.05);
       }
-      #wave-preview .chip.boss { border-color: #8a4a2a; color: #f0a35e; font-weight: bold; }
+      #wave-preview .chip.boss { border-color: #a85832; color: #ffab66; font-weight: 800; text-shadow: 0 0 8px rgba(255, 171, 102, 0.3); }
 
       button {
-        font-family: inherit; color: var(--ink); background: #1d2735;
-        border: 1px solid var(--panel-edge); border-radius: 6px;
-        padding: 7px 14px; font-size: 14px; cursor: pointer;
-        transition: background 0.12s, border-color 0.12s, transform 0.05s;
+        font-family: inherit; color: var(--ink); background: linear-gradient(180deg, #243044 0%, #17202e 100%);
+        border: 1px solid var(--panel-edge); border-radius: 8px;
+        padding: 8px 16px; font-size: 14px; cursor: pointer; font-weight: 600;
+        transition: all 0.25s cubic-bezier(0.25, 0.8, 0.25, 1);
+        box-shadow: 0 2px 4px rgba(0,0,0,0.25);
       }
-      button:hover { background: #263349; border-color: #3d4d68; }
-      button:active { transform: translateY(1px); }
-      button:disabled { opacity: 0.45; cursor: default; }
-      button.primary { border-color: #7a6023; background: #2b2415; color: var(--gold); }
-      button.primary:hover { background: #3a3018; }
+      button:hover { background: #2f3e58; border-color: var(--accent); transform: translateY(-1.5px); box-shadow: 0 4px 10px rgba(0,0,0,0.35), 0 0 8px rgba(94, 192, 235, 0.25); }
+      button:active { transform: translateY(0.5px); }
+      button:disabled { opacity: 0.35; cursor: default; transform: none; box-shadow: none; }
+      button.primary { border-color: #927532; background: linear-gradient(180deg, #3d3420 0%, #2b2415 100%); color: var(--gold); }
+      button.primary:hover { background: linear-gradient(180deg, #4f432a 0%, #352c1a 100%); border-color: var(--gold); box-shadow: 0 4px 12px rgba(0,0,0,0.35), 0 0 10px rgba(243, 202, 101, 0.3); }
 
       .build-btn {
         display: inline-flex; flex-direction: column; align-items: center; gap: 2px;
         min-width: 86px; padding: 6px 10px;
+        background: linear-gradient(180deg, #1c2533 0%, #131a24 100%);
       }
-      .build-btn img { width: 28px; height: 28px; image-rendering: auto; }
-      .build-btn .bname { font-size: 13px; }
-      .build-btn .bcost { font-size: 12px; color: var(--gold); }
-      .build-btn.active { border-color: var(--gold); background: #2b2415; box-shadow: 0 0 8px rgba(227, 184, 85, 0.35); }
+      .build-btn img { width: 28px; height: 28px; image-rendering: auto; transition: transform 0.2s ease; }
+      .build-btn:hover img { transform: scale(1.15); }
+      .build-btn .bname { font-size: 13px; font-weight: 600; }
+      .build-btn .bcost { font-size: 12px; color: var(--gold); font-weight: 800; }
+      .build-btn.active { background: #2f2514; animation: pulse-gold 2s infinite; }
+
+      #spell-buttons { display: flex; gap: 8px; margin-left: 12px; }
+      .spell-btn {
+        display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+        min-width: 86px; min-height: 58px; padding: 6px 10px; position: relative;
+        background: #112233; border: 1px solid #234567;
+        border-radius: 6px; overflow: hidden;
+      }
+      #spell-meteor {
+        background-image: url('assets/icons/meteor.png');
+        background-size: cover;
+        background-position: center;
+        border-color: #ff3d00;
+      }
+      #spell-meteor .sname {
+        text-shadow: 0 0 4px #000, 0 0 4px #000, 0 0 4px #000;
+        color: #ff9100;
+        font-weight: 900;
+      }
+      .spell-btn .sname { font-size: 13px; font-weight: bold; color: var(--accent); z-index: 1; }
+      .spell-btn.active { border-color: #00e5ff; background: #132e3d; box-shadow: 0 0 8px rgba(0, 229, 255, 0.4); }
+      .spell-btn .scd {
+        position: absolute; inset: 0; background: rgba(13, 17, 23, 0.85);
+        color: var(--gold); font-size: 14px; font-weight: bold;
+        display: flex; align-items: center; justify-content: center;
+        pointer-events: none;
+        z-index: 2;
+      }
 
       #tower-panel {
         margin-left: auto; display: flex; align-items: center; gap: 10px;
@@ -81,25 +158,41 @@
 
       .overlay {
         position: absolute; inset: 0; display: flex; flex-direction: column;
-        align-items: center; justify-content: center; gap: 18px;
-        background: rgba(8, 11, 17, 0.82); z-index: 10;
+        align-items: center; justify-content: center; gap: 20px;
+        background: radial-gradient(circle, rgba(16, 23, 33, 0.95) 0%, rgba(6, 9, 13, 0.99) 100%);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        z-index: 10;
+        transition: all 0.3s ease;
       }
       #menu-panel h1 {
-        font-size: 52px; margin: 0; color: var(--gold); letter-spacing: 6px;
-        text-shadow: 0 2px 18px rgba(227, 184, 85, 0.25);
+        font-size: 56px; margin: 0; color: var(--gold); letter-spacing: 8px;
+        text-shadow: 0 4px 20px rgba(243, 202, 101, 0.35);
       }
-      #menu-panel .tagline { color: var(--ink-dim); margin: 0 0 22px; font-style: italic; }
+      #menu-panel .tagline { color: var(--ink-dim); margin: 0 0 24px; font-style: italic; font-size: 15px; letter-spacing: 1px; }
       .map-btn {
-        width: 380px; padding: 14px 18px; font-size: 17px; text-align: left;
-        display: flex; justify-content: space-between; align-items: baseline;
+        width: 420px; padding: 16px 24px; font-size: 18px; text-align: left;
+        display: flex; justify-content: space-between; align-items: center;
+        border: 1px solid rgba(255,255,255,0.03);
+        border-left: 4px solid var(--panel-edge);
+        background: rgba(36, 48, 68, 0.3);
+        border-radius: 8px;
+        box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+        margin-bottom: 12px;
       }
-      .map-btn .map-sub { font-size: 12px; color: var(--ink-dim); }
-      .map-btn:hover .map-sub { color: var(--ink); }
+      .map-btn:hover {
+        border-left-color: var(--gold);
+        background: rgba(36, 48, 68, 0.7);
+        box-shadow: 0 8px 24px rgba(243, 202, 101, 0.15);
+        border-color: rgba(243, 202, 101, 0.15);
+      }
+      .map-btn .map-sub { font-size: 12px; color: #a4b6cf; font-weight: 600; }
+      .map-btn:hover .map-sub { color: var(--gold); }
 
-      #result-banner { font-size: 46px; letter-spacing: 4px; }
-      #result-banner.win { color: var(--gold); text-shadow: 0 0 24px rgba(227, 184, 85, 0.4); }
-      #result-banner.lose { color: var(--danger); text-shadow: 0 0 24px rgba(224, 101, 82, 0.35); }
-      #result-sub { color: var(--ink-dim); font-size: 15px; margin-top: -10px; }
+      #result-banner { font-size: 52px; letter-spacing: 6px; font-weight: 900; }
+      #result-banner.win { color: var(--gold); text-shadow: 0 0 32px rgba(243, 202, 101, 0.55); }
+      #result-banner.lose { color: var(--danger); text-shadow: 0 0 32px rgba(255, 114, 92, 0.45); }
+      #result-sub { color: var(--ink-dim); font-size: 16px; margin-top: -10px; font-weight: 600; }
       .result-actions { display: flex; gap: 14px; }
       .result-actions button { font-size: 16px; padding: 10px 22px; }
 
@@ -119,7 +212,7 @@
     </style>
   </head>
   <body>
-    <div id="app">
+    <main id="app">
       <div id="hud-top" class="hud-bar hidden">
         <div class="hud-stats">
           <span class="stat"><span class="stat-label">Gold</span><span class="stat-value" id="hud-gold" data-testid="hud-gold">0</span></span>
@@ -134,6 +227,11 @@
         </div>
       </div>
       <div id="stage">
+        <div id="loading" class="overlay">
+          <h1>Tidefire Keep</h1>
+          <p class="tagline">Loading swamp environment...</p>
+          <div class="spinner"></div>
+        </div>
         <div id="game"></div>
         <div id="menu-panel" class="overlay hidden">
           <h1>Tidefire Keep</h1>
@@ -153,6 +251,16 @@
       </div>
       <div id="hud-bottom" class="hud-bar hidden">
         <div id="build-buttons"></div>
+        <div id="spell-buttons">
+          <button id="spell-meteor" class="spell-btn" data-testid="spell-meteor">
+            <span class="sname">Meteor</span>
+            <span class="scd" id="cd-meteor"></span>
+          </button>
+          <button id="spell-reinforce" class="spell-btn" data-testid="spell-reinforce">
+            <span class="sname">Reinforce</span>
+            <span class="scd" id="cd-reinforce"></span>
+          </button>
+        </div>
         <div id="tower-panel" class="hidden">
           <div>
             <div class="tp-title" id="tp-name"></div>
@@ -163,7 +271,7 @@
           <button id="priority-toggle" data-testid="priority-toggle"></button>
         </div>
       </div>
-    </div>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

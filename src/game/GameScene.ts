@@ -12,13 +12,14 @@ import { ENEMIES } from '../config/enemies';
 import { Engine, type TickEvent } from '../sim/engine';
 import { mulberry32 } from '../sim/rng';
 import {
-  GROUND_TILES,
+  GRASS_PLAIN,
+  SWAMP_EDGE,
+  SWAMP_PLAIN,
   PROJECTILE_ANIM,
   SLASH_ANIM,
   enemyAnimKey,
   enemyFrameKey,
   groundKey,
-  iconKey,
   propKey,
   vfxAnimKey,
   vfxFirstFrame,
@@ -43,6 +44,7 @@ interface EnemyView {
   lastX: number;
   lastY: number;
   dir: string;
+  renderedHp?: number;
 }
 
 interface TowerView {
@@ -76,18 +78,24 @@ export class GameScene extends Phaser.Scene implements GameApi {
   private ended = false;
 
   private placingKind: TowerKind | null = null;
+  private placingSpell: 'meteor' | 'reinforce' | null = null;
   private selectedId: number | null = null;
 
   private enemyViews = new Map<number, EnemyView>();
   private towerViews = new Map<number, TowerView>();
   private projectileViews = new Map<number, ProjectileView>();
+  private blockadeViews = new Map<number, { container: Phaser.GameObjects.Container; hpBar: Phaser.GameObjects.Graphics }>();
+  private lavaPoolViews = new Map<number, { gfx: Phaser.GameObjects.Graphics; col: number; row: number }>();
+  private disabledTowerNets = new Map<number, Phaser.GameObjects.Graphics>();
+  private frozenIceBlocks = new Map<number, Phaser.GameObjects.Graphics>();
 
   private pathGfx!: Phaser.GameObjects.Graphics;
+  private pathFlowGfx!: Phaser.GameObjects.Graphics;
+  private pathPoints: Array<{ x: number; y: number }> = [];
   private rangeGfx!: Phaser.GameObjects.Graphics;
   private hpGfx!: Phaser.GameObjects.Graphics;
   private ghost!: Phaser.GameObjects.Container;
   private ghostBase!: Phaser.GameObjects.Graphics;
-  private ghostIcon!: Phaser.GameObjects.Image;
   private ghostCell: Cell = { col: 0, row: 0 };
 
   constructor() {
@@ -108,13 +116,20 @@ export class GameScene extends Phaser.Scene implements GameApi {
     this.paused = false;
     this.ended = false;
     this.placingKind = null;
+    this.placingSpell = null;
     this.selectedId = null;
     this.enemyViews = new Map();
     this.towerViews = new Map();
     this.projectileViews = new Map();
+    this.blockadeViews = new Map();
+    this.lavaPoolViews = new Map();
+    this.disabledTowerNets = new Map();
+    this.frozenIceBlocks = new Map();
 
     this.drawTerrain();
     this.pathGfx = this.add.graphics().setDepth(2);
+    this.pathFlowGfx = this.add.graphics().setDepth(3);
+    this.pathPoints = [];
     this.rangeGfx = this.add.graphics().setDepth(8);
     this.drawProps();
     this.hpGfx = this.add.graphics().setDepth(40);
@@ -148,6 +163,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
         this.scene.restart();
       },
       onMenu: () => this.hookBackToMenu(),
+      onSpell: (spell) => this.toggleSpellMode(spell),
     });
     this.time.addEvent({ delay: 100, loop: true, callback: () => this.refreshHud() });
     this.refreshHud();
@@ -156,7 +172,8 @@ export class GameScene extends Phaser.Scene implements GameApi {
     bridge.phase = 'playing';
   }
 
-  override update(_time: number, delta: number): void {
+  override update(time: number, delta: number): void {
+    this.drawPathFlow(time);
     const dt = Math.min(delta, 100) * (this.paused ? 0 : this.speedMult);
     if (dt > 0 && !this.ended) {
       const events = this.engine.tick(dt);
@@ -165,19 +182,61 @@ export class GameScene extends Phaser.Scene implements GameApi {
     this.syncTowers();
     this.syncEnemies();
     this.syncProjectiles();
+    this.syncLavaPools();
+    this.syncStatusEffects();
     this.drawHpBars();
+    this.updateRangeCircle();
+    this.updateTowerAnimations();
     if (this.placingKind) this.updateGhost();
   }
 
   // ---------------------------------------------------------------- terrain
 
+  // Multiply-tint per theme so the three maps read as different places
+  // despite sharing one tileset.
+  private static readonly THEME_TINT: Record<string, number | undefined> = {
+    swamp: undefined,
+    rocky: 0xe6cf9a,
+    cave: 0x92a0d8,
+  };
+
   private drawTerrain(): void {
     const map = this.mapDef;
+    const tint = GameScene.THEME_TINT[map.theme];
     const rng = mulberry32(map.groundSeed);
+    const blocked = new Set(map.blocked.map((c) => `${c.col},${c.row}`));
+    const swamp = (col: number, row: number): boolean => blocked.has(`${col},${row}`);
+    const pick = (arr: string[]): string => arr[Math.floor(rng() * arr.length)];
     for (let row = 0; row < map.rows; row++) {
       for (let col = 0; col < map.cols; col++) {
-        const tile = GROUND_TILES[Math.floor(rng() * GROUND_TILES.length)];
-        this.add.image(cellCenter(col), cellCenter(row), groundKey(tile)).setDepth(0);
+        let tile: string;
+        if (swamp(col, row)) {
+          tile = pick(SWAMP_PLAIN);
+        } else {
+          // grass cell: pick the transition tile matching adjacent swamp
+          const key =
+            (swamp(col, row - 1) ? 'N' : '') +
+            (swamp(col + 1, row) ? 'E' : '') +
+            (swamp(col, row + 1) ? 'S' : '') +
+            (swamp(col - 1, row) ? 'W' : '');
+          if (key === '') {
+            const dKey = swamp(col + 1, row - 1)
+              ? 'dNE'
+              : swamp(col - 1, row - 1)
+                ? 'dNW'
+                : swamp(col + 1, row + 1)
+                  ? 'dSE'
+                  : swamp(col - 1, row + 1)
+                    ? 'dSW'
+                    : '';
+            tile = dKey ? SWAMP_EDGE[dKey] : pick(GRASS_PLAIN);
+          } else {
+            // unsupported combos (e.g. swamp on opposite sides) fall back to plain
+            tile = SWAMP_EDGE[key] ?? pick(GRASS_PLAIN);
+          }
+        }
+        const img = this.add.image(cellCenter(col), cellCenter(row), groundKey(tile)).setDepth(0);
+        if (tint !== undefined) img.setTint(tint);
       }
     }
     const overlay = this.add.graphics().setDepth(1);
@@ -188,11 +247,6 @@ export class GameScene extends Phaser.Scene implements GameApi {
     }
     for (let row = 1; row < map.rows; row++) {
       overlay.lineBetween(0, row * CELL_PX, map.cols * CELL_PX, row * CELL_PX);
-    }
-    // darker tint on unbuildable terrain
-    overlay.fillStyle(0x05070c, 0.35);
-    for (const cell of map.blocked) {
-      overlay.fillRect(cell.col * CELL_PX, cell.row * CELL_PX, CELL_PX, CELL_PX);
     }
   }
 
@@ -216,10 +270,47 @@ export class GameScene extends Phaser.Scene implements GameApi {
   private drawPathPreview(): void {
     this.pathGfx.clear();
     const path = this.engine.grid.pathFromSpawn();
-    if (!path) return;
-    this.pathGfx.fillStyle(0xd8e6f0, 0.22);
-    for (const cell of path) {
-      this.pathGfx.fillCircle(cellCenter(cell.col), cellCenter(cell.row), 4);
+    this.pathPoints = path ? path.map((c) => ({ x: cellCenter(c.col), y: cellCenter(c.row) })) : [];
+    if (this.pathPoints.length < 2) return;
+    // worn dirt road: dark outline, lighter trodden center
+    const strokes: Array<[number, number, number]> = [
+      [30, 0x241a10, 0.5],
+      [22, 0x6b5233, 0.45],
+      [12, 0x8f7146, 0.4],
+    ];
+    for (const [width, color, alpha] of strokes) {
+      this.pathGfx.lineStyle(width, color, alpha);
+      this.pathGfx.beginPath();
+      this.pathGfx.moveTo(this.pathPoints[0].x, this.pathPoints[0].y);
+      for (const p of this.pathPoints.slice(1)) this.pathGfx.lineTo(p.x, p.y);
+      this.pathGfx.strokePath();
+    }
+  }
+
+  /** Animated dashes flowing toward the outpost so the threat direction reads instantly. */
+  private drawPathFlow(time: number): void {
+    this.pathFlowGfx.clear();
+    const pts = this.pathPoints;
+    if (pts.length < 2) return;
+    const period = 46;
+    const dash = 10;
+    let travelled = (time * 0.045) % period;
+    this.pathFlowGfx.lineStyle(4, 0xf5deb0, 0.5);
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+      const ux = (b.x - a.x) / segLen;
+      const uy = (b.y - a.y) / segLen;
+      let d = ((travelled % period) + period) % period;
+      for (; d < segLen; d += period) {
+        const end = Math.min(d + dash, segLen);
+        if (end > Math.max(d, 0)) {
+          const s = Math.max(d, 0);
+          this.pathFlowGfx.lineBetween(a.x + ux * s, a.y + uy * s, a.x + ux * end, a.y + uy * end);
+        }
+      }
+      travelled -= segLen;
     }
   }
 
@@ -273,6 +364,27 @@ export class GameScene extends Phaser.Scene implements GameApi {
       case 'defeat':
         this.endGame('lost');
         break;
+      case 'meteor':
+        this.spawnMeteorVfx(ev.col, ev.row);
+        break;
+      case 'screen-shake':
+        this.cameras.main.shake(150, 0.007);
+        break;
+      case 'blockade-spawn':
+        this.spawnBlockadeView(ev.id, ev.col, ev.row);
+        break;
+      case 'blockade-hit':
+        this.updateBlockadeHp(ev.id, ev.hp);
+        break;
+      case 'blockade-destroy':
+        this.destroyBlockadeView(ev.id);
+        break;
+      case 'heal-pulse':
+        this.spawnHealPulseVfx(ev.x, ev.y);
+        break;
+      case 'tower-disabled':
+        this.spawnTowerDisabledVfx(ev.towerId);
+        break;
     }
   }
 
@@ -283,6 +395,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
       const target = this.enemyViews.get(ev.targetId);
       if (target) {
         this.spawnVfx(SLASH_ANIM[tower.tier - 1], target.sprite.x, target.sprite.y, 0.8);
+        this.drawSlashBeam(cellCenter(tower.cell.col), cellCenter(tower.cell.row), target.sprite.x, target.sprite.y, tower.tier);
       }
       return;
     }
@@ -306,6 +419,28 @@ export class GameScene extends Phaser.Scene implements GameApi {
       targetId: ev.targetId,
       lastTX: targetView?.sprite.x ?? fromX,
       lastTY: targetView?.sprite.y ?? fromY,
+    });
+  }
+
+  private drawSlashBeam(fx: number, fy: number, tx: number, ty: number, tier: number): void {
+    const beam = this.add.graphics().setDepth(25);
+    const color = tier === 1 ? 0x8b8f98 : tier === 2 ? 0xffb300 : 0xffea00;
+    const width = tier === 1 ? 3 : tier === 2 ? 6 : 10;
+
+    // Draw glowing outer line
+    beam.lineStyle(width * 2, color, 0.35);
+    beam.lineBetween(fx, fy, tx, ty);
+
+    // Draw core bright white line
+    beam.lineStyle(width / 2, 0xffffff, 0.95);
+    beam.lineBetween(fx, fy, tx, ty);
+
+    // Fade and destroy
+    this.tweens.add({
+      targets: beam,
+      alpha: 0,
+      duration: 160,
+      onComplete: () => beam.destroy()
     });
   }
 
@@ -363,17 +498,37 @@ export class GameScene extends Phaser.Scene implements GameApi {
     if (!state) return;
     const px = state.x * CELL_PX + CELL_PX / 2;
     const py = state.y * CELL_PX + CELL_PX / 2;
-    const sprite = this.add.sprite(px, py, enemyFrameKey(kind, 'walk-right', 0));
-    sprite.setScale(this.enemyScale(kind));
-    sprite.play(enemyAnimKey(kind, 'walk-right'));
+    
+    const specialKinds = ['flying-goblin', 'goblin-shaman', 'armored-crusader', 'goblin-trapper'];
+    const isSpecial = specialKinds.includes(kind);
+    const texture = isSpecial ? kind : enemyFrameKey(kind, 'walk-right', 0);
+    const sprite = this.add.sprite(px, py, texture);
+    
+    if (isSpecial) {
+      if (kind === 'flying-goblin') {
+        sprite.setScale((CELL_PX * 1.35) / 1024); // Make vulture rider look flying and large!
+      } else if (kind === 'goblin-shaman') {
+        sprite.setScale((CELL_PX * 1.0) / 1024);
+      } else if (kind === 'armored-crusader') {
+        sprite.setScale((CELL_PX * 1.1) / 1024);
+      } else if (kind === 'goblin-trapper') {
+        sprite.setScale((CELL_PX * 0.95) / 1024);
+      }
+    } else {
+      sprite.setScale(this.enemyScale(kind));
+      sprite.play(enemyAnimKey(kind, 'walk-right'));
+    }
+    
     sprite.setDepth(20 + py * 0.01);
-    this.enemyViews.set(id, { sprite, kind, lastX: px, lastY: py, dir: 'right' });
+    this.enemyViews.set(id, { sprite, kind, lastX: px, lastY: py, dir: 'right', renderedHp: state.hp });
   }
 
   private syncEnemies(): void {
     if (this.enemyViews.size === 0 && this.engine.enemies.length === 0) return;
     const alive = new Map<number, (typeof this.engine.enemies)[number]>();
     for (const e of this.engine.enemies) alive.set(e.id, e);
+
+    const specialKinds = ['flying-goblin', 'goblin-shaman', 'armored-crusader', 'goblin-trapper'];
 
     for (const [id, view] of this.enemyViews) {
       const state = alive.get(id);
@@ -391,27 +546,37 @@ export class GameScene extends Phaser.Scene implements GameApi {
         const dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
         if (dir !== view.dir) {
           view.dir = dir;
-          view.sprite.play(enemyAnimKey(view.kind, `walk-${dir}`), true);
+          if (!specialKinds.includes(view.kind)) {
+            view.sprite.play(enemyAnimKey(view.kind, `walk-${dir}`), true);
+          }
         }
       }
       view.lastX = px;
       view.lastY = py;
       view.sprite.setPosition(px, py);
       view.sprite.setDepth(20 + py * 0.01);
-      this.applyStatusTint(view, state.burnUntilMs, state.slowUntilMs, state.slowFactor);
+
+      // Enrage scale adjustment
+      if (state.enrageTriggered) {
+        view.sprite.setScale(1.4);
+      }
+
+      this.applyStatusTint(view, state);
     }
   }
 
-  private applyStatusTint(
-    view: EnemyView,
-    burnUntilMs: number,
-    slowUntilMs: number,
-    slowFactor: number,
-  ): void {
+  private applyStatusTint(view: EnemyView, state: (typeof this.engine.enemies)[number]): void {
     const now = this.engine.elapsedMs;
-    const burning = burnUntilMs > now;
-    const slowed = slowUntilMs > now && slowFactor < 1;
-    if (burning && slowed) {
+    const frozen = state.frozenUntilMs > now;
+    const enraged = state.enrageTriggered;
+    const burning = state.burnUntilMs > now;
+    const slowed = state.slowUntilMs > now && state.slowFactor < 1;
+
+    if (frozen) {
+      view.sprite.setTint(0x80d8ff); // icy blue
+    } else if (enraged) {
+      view.sprite.setTint(this.time.now % 200 < 100 ? 0xff4d4d : 0xffffff); // flashing red
+    } else if (burning && slowed) {
       view.sprite.setTint(this.time.now % 300 < 150 ? 0xff9a4d : 0x7fb8ff);
     } else if (burning) {
       view.sprite.setTint(this.time.now % 200 < 100 ? 0xff9a4d : 0xffc999);
@@ -425,10 +590,21 @@ export class GameScene extends Phaser.Scene implements GameApi {
   private playDeath(view: EnemyView): void {
     const sprite = view.sprite;
     sprite.clearTint();
-    sprite.play(enemyAnimKey(view.kind, 'die'));
-    sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
-      this.tweens.add({ targets: sprite, alpha: 0, duration: 260, onComplete: () => sprite.destroy() });
-    });
+    const specialKinds = ['flying-goblin', 'goblin-shaman', 'armored-crusader', 'goblin-trapper'];
+    if (specialKinds.includes(view.kind)) {
+      this.tweens.add({
+        targets: sprite,
+        alpha: 0,
+        scale: 0,
+        duration: 350,
+        onComplete: () => sprite.destroy()
+      });
+    } else {
+      sprite.play(enemyAnimKey(view.kind, 'die'));
+      sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+        this.tweens.add({ targets: sprite, alpha: 0, duration: 260, onComplete: () => sprite.destroy() });
+      });
+    }
   }
 
   private drawHpBars(): void {
@@ -436,12 +612,31 @@ export class GameScene extends Phaser.Scene implements GameApi {
     for (const [id, view] of this.enemyViews) {
       const state = this.engine.enemies.find((e) => e.id === id);
       if (!state) continue;
+      if (state.hp <= 0) continue;
+
+      if (view.renderedHp === undefined) {
+        view.renderedHp = state.hp;
+      } else {
+        view.renderedHp = Phaser.Math.Linear(view.renderedHp, state.hp, 0.15);
+        if (Math.abs(view.renderedHp - state.hp) < 0.2) {
+          view.renderedHp = state.hp;
+        }
+      }
+
       const ratio = Phaser.Math.Clamp(state.hp / state.maxHp, 0, 1);
+      const lagRatio = Phaser.Math.Clamp(view.renderedHp / state.maxHp, 0, 1);
       const width = this.isBoss(view.kind) ? 46 : 30;
       const x = view.sprite.x - width / 2;
       const y = view.sprite.y - view.sprite.displayHeight / 2 - 8;
+
       this.hpGfx.fillStyle(0x10141b, 0.85);
       this.hpGfx.fillRect(x - 1, y - 1, width + 2, 5);
+
+      if (lagRatio > ratio) {
+        this.hpGfx.fillStyle(0xe74c3c, 1);
+        this.hpGfx.fillRect(x + width * ratio, y, width * (lagRatio - ratio), 3);
+      }
+
       const color = Phaser.Display.Color.HSVToRGB(ratio * 0.33, 0.8, 0.85) as Phaser.Display.Color;
       this.hpGfx.fillStyle(color.color, 1);
       this.hpGfx.fillRect(x, y, width * ratio, 3);
@@ -469,9 +664,16 @@ export class GameScene extends Phaser.Scene implements GameApi {
       const t = Phaser.Math.Clamp((now - view.startMs) / span, 0, 1);
       const x = view.fromX + (view.lastTX - view.fromX) * t;
       const y = view.fromY + (view.lastTY - view.fromY) * t;
-      view.sprite.setPosition(x, y);
-      // source art points left, so flip by PI to face the travel direction
-      view.sprite.setRotation(Math.atan2(view.lastTY - view.fromY, view.lastTX - view.fromX) + Math.PI);
+      
+      const dist = Math.hypot(view.lastTX - view.fromX, view.lastTY - view.fromY);
+      const maxArcHeight = Math.min(100, dist * 0.28);
+      const arcY = y - Math.sin(t * Math.PI) * maxArcHeight;
+      
+      view.sprite.setPosition(x, arcY);
+      
+      const dx = view.lastTX - view.fromX;
+      const dy = (view.lastTY - view.fromY) - Math.cos(t * Math.PI) * Math.PI * maxArcHeight;
+      view.sprite.setRotation(Math.atan2(dy, dx) + Math.PI);
     }
   }
 
@@ -510,42 +712,204 @@ export class GameScene extends Phaser.Scene implements GameApi {
     const x = cellCenter(state.cell.col);
     const y = cellCenter(state.cell.row);
     const base = this.add.graphics();
-    this.drawTowerBase(base, state.kind, 1);
-    const icon = this.add.image(0, -3, iconKey(state.kind));
-    icon.setScale(34 / Math.max(icon.width, icon.height));
+    this.drawTowerBase(base, state.kind, state.tier, 1);
     const pips = this.add.graphics();
     this.drawTowerPips(pips, state.tier);
-    const container = this.add.container(x, y, [base, icon, pips]);
-    container.setDepth(12 + y * 0.01);
+    
+    const container = this.add.container(x, y, [base, pips]);
+    container.setDepth(15);
+
     this.towerViews.set(state.id, {
       container,
       base,
       pips,
       tier: state.tier,
       kind: state.kind,
-      cell: { ...state.cell },
+      cell: state.cell,
     });
   }
 
-  private towerEdgeColor(kind: TowerKind): number {
-    switch (kind) {
-      case 'fire':
-        return 0x9c5a30;
-      case 'water':
-        return 0x3f7fa0;
-      case 'slash':
-        return 0x8b8f98;
+  private drawTowerBase(gfx: Phaser.GameObjects.Graphics, kind: TowerKind, tier: number, alpha: number): void {
+    gfx.clear();
+
+    // 1. Shaded Platform Base (stone pedestal)
+    let pedestalColor = 0x222831;
+    let shaftColor = 0x393e46;
+    let trimColor = 0x00adb5;
+
+    if (kind === 'fire') {
+      pedestalColor = 0x241712;
+      shaftColor = 0x3d251d;
+      trimColor = 0xff5500;
+    } else if (kind === 'water') {
+      pedestalColor = 0x0e1726;
+      shaftColor = 0x1c2b42;
+      trimColor = 0x00b4d8;
+    } else if (kind === 'slash') {
+      pedestalColor = 0x1d1f21;
+      shaftColor = 0x2d3135;
+      trimColor = 0xffca28;
     }
+
+    // Draw base ring shadow
+    gfx.fillStyle(0x0a0c10, 0.45 * alpha);
+    gfx.fillEllipse(0, 16, 21 + (tier * 2), 8);
+
+    gfx.lineStyle(1.5, 0x10141b, alpha);
+
+    if (tier === 1) {
+      // Tier 1 Base Platform
+      gfx.fillStyle(pedestalColor, alpha);
+      gfx.fillRoundedRect(-16, 8, 32, 10, 3);
+      gfx.strokeRoundedRect(-16, 8, 32, 10, 3);
+
+      // Tier 1 Shaft
+      gfx.fillStyle(shaftColor, alpha);
+      gfx.fillRect(-10, -10, 20, 18);
+      gfx.strokeRect(-10, -10, 20, 18);
+
+      // Tier 1 Battlement cap
+      gfx.fillStyle(pedestalColor, alpha);
+      gfx.fillRoundedRect(-13, -15, 26, 6, 2);
+      gfx.strokeRoundedRect(-13, -15, 26, 6, 2);
+
+      // 3 teeth
+      gfx.fillRect(-13, -18, 4, 3);
+      gfx.fillRect(-2, -18, 4, 3);
+      gfx.fillRect(9, -18, 4, 3);
+    } else if (tier === 2) {
+      // Tier 2 Double Step Base
+      gfx.fillStyle(pedestalColor, alpha);
+      gfx.fillRoundedRect(-19, 12, 38, 6, 2);
+      gfx.strokeRoundedRect(-19, 12, 38, 6, 2);
+      gfx.fillRoundedRect(-16, 6, 32, 6, 2);
+      gfx.strokeRoundedRect(-16, 6, 32, 6, 2);
+
+      // Tier 2 Shaft (wider)
+      gfx.fillStyle(shaftColor, alpha);
+      gfx.fillRect(-12, -10, 24, 16);
+      gfx.strokeRect(-12, -10, 24, 16);
+
+      // Side trim lines
+      gfx.fillStyle(trimColor, 0.65 * alpha);
+      gfx.fillRect(-12, -10, 2.5, 16);
+      gfx.fillRect(9.5, -10, 2.5, 16);
+
+      // Tier 2 Battlement cap
+      gfx.fillStyle(pedestalColor, alpha);
+      gfx.fillRoundedRect(-15, -15, 30, 6, 2);
+      gfx.strokeRoundedRect(-15, -15, 30, 6, 2);
+
+      // 4 teeth
+      gfx.fillRect(-15, -18, 4, 3);
+      gfx.fillRect(-6, -18, 4, 3);
+      gfx.fillRect(3, -18, 4, 3);
+      gfx.fillRect(11, -18, 4, 3);
+    } else {
+      // Tier 3 Triple Step foundation
+      gfx.fillStyle(pedestalColor, alpha);
+      gfx.fillRoundedRect(-22, 12, 44, 6, 2);
+      gfx.strokeRoundedRect(-22, 12, 44, 6, 2);
+      gfx.fillRoundedRect(-18, 6, 36, 6, 2);
+      gfx.strokeRoundedRect(-18, 6, 36, 6, 2);
+      gfx.fillRoundedRect(-15, 2, 30, 4, 2);
+      gfx.strokeRoundedRect(-15, 2, 30, 4, 2);
+
+      // Tier 3 Shaft (thickest)
+      gfx.fillStyle(shaftColor, alpha);
+      gfx.fillRect(-14, -10, 28, 12);
+      gfx.strokeRect(-14, -10, 28, 12);
+
+      // Side trim columns
+      gfx.fillStyle(pedestalColor, alpha);
+      gfx.fillRect(-14, -10, 3, 12);
+      gfx.fillRect(11, -10, 3, 12);
+      gfx.strokeRect(-14, -10, 3, 12);
+      gfx.strokeRect(11, -10, 3, 12);
+
+      // Center glowing rune (horizontal & vertical lines)
+      gfx.fillStyle(trimColor, 0.95 * alpha);
+      gfx.fillRect(-1.5, -7, 3, 8);
+      gfx.fillRect(-4, -4, 8, 2.5);
+
+      // Tier 3 Battlement cap
+      gfx.fillStyle(pedestalColor, alpha);
+      gfx.fillRoundedRect(-17, -15, 34, 6, 2);
+      gfx.strokeRoundedRect(-17, -15, 34, 6, 2);
+
+      // 5 teeth
+      gfx.fillRect(-17, -18, 4, 3);
+      gfx.fillRect(-9, -18, 4, 3);
+      gfx.fillRect(-1, -18, 3, 3);
+      gfx.fillRect(6, -18, 4, 3);
+      gfx.fillRect(13, -18, 4, 3);
+    }
+
+    // 2. Floating magical crystal topper
+    // Dynamic seed offsets per kind to prevent uniform bobbing
+    const offset = kind === 'fire' ? 0 : kind === 'water' ? 2 : 4;
+    const bob = Math.sin((this.time.now / 180) + offset) * 1.6;
+    const cy = -26 + bob; // crystal center Y
+
+    const sizeMult = tier === 1 ? 1 : tier === 2 ? 1.25 : 1.5;
+
+    // Glowing outer halo
+    const glowAlpha = (0.24 + Math.sin((this.time.now / 100) + offset) * 0.08) * alpha;
+    gfx.fillStyle(trimColor, glowAlpha);
+    gfx.fillCircle(0, cy, 14 * sizeMult);
+
+    // Draw Tier rings
+    if (tier >= 2) {
+      gfx.lineStyle(1.5, trimColor, 0.5 * alpha);
+      gfx.strokeCircle(0, cy, 10 * sizeMult);
+    }
+    if (tier === 3) {
+      gfx.lineStyle(1, 0xffffff, 0.35 * alpha);
+      gfx.strokeEllipse(0, cy, 14 * sizeMult, 5 * sizeMult);
+
+      // Orbiting particles (sparks)
+      const angle = this.time.now * 0.005 + offset;
+      const ox = Math.cos(angle) * 14 * sizeMult;
+      const oy = Math.sin(angle) * 4 * sizeMult;
+      gfx.fillStyle(0xffffff, alpha);
+      gfx.fillCircle(ox, cy + oy, 1.8);
+      gfx.fillCircle(-ox, cy - oy, 1.8);
+    }
+
+    // Inner core crystal
+    let coreColor = 0xffffff;
+    if (kind === 'fire') coreColor = 0xffe082;
+    else if (kind === 'water') coreColor = 0xe0f7fa;
+    else if (kind === 'slash') coreColor = 0xfff9c4;
+
+    // Base crystal shape (diamond polygon)
+    gfx.fillStyle(trimColor, alpha);
+    gfx.beginPath();
+    gfx.moveTo(0, cy - 7 * sizeMult);
+    gfx.lineTo(5 * sizeMult, cy);
+    gfx.lineTo(0, cy + 7 * sizeMult);
+    gfx.lineTo(-5 * sizeMult, cy);
+    gfx.closePath();
+    gfx.fill();
+
+    // Inner bright core
+    gfx.fillStyle(coreColor, alpha);
+    gfx.beginPath();
+    gfx.moveTo(0, cy - 4 * sizeMult);
+    gfx.lineTo(2.5 * sizeMult, cy);
+    gfx.lineTo(0, cy + 4 * sizeMult);
+    gfx.lineTo(-2.5 * sizeMult, cy);
+    gfx.closePath();
+    gfx.fill();
   }
 
-  private drawTowerBase(gfx: Phaser.GameObjects.Graphics, kind: TowerKind, alpha: number): void {
-    gfx.clear();
-    gfx.fillStyle(0x2c333f, alpha);
-    gfx.fillRoundedRect(-24, -24, 48, 48, 9);
-    gfx.fillStyle(0x3a4250, alpha);
-    gfx.fillRoundedRect(-20, -20, 40, 40, 7);
-    gfx.lineStyle(2, this.towerEdgeColor(kind), alpha);
-    gfx.strokeRoundedRect(-24, -24, 48, 48, 9);
+  private updateTowerAnimations(): void {
+    for (const [id, view] of this.towerViews) {
+      const state = this.engine.towers.find((t) => t.id === id);
+      if (state) {
+        this.drawTowerBase(view.base, state.kind, state.tier, 1);
+      }
+    }
   }
 
   private drawTowerPips(gfx: Phaser.GameObjects.Graphics, tier: number): void {
@@ -560,8 +924,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
 
   private createGhost(): void {
     this.ghostBase = this.add.graphics();
-    this.ghostIcon = this.add.image(0, -3, iconKey('fire')).setAlpha(0.85);
-    this.ghost = this.add.container(0, 0, [this.ghostBase, this.ghostIcon]);
+    this.ghost = this.add.container(0, 0, [this.ghostBase]);
     this.ghost.setDepth(50);
     this.ghost.setVisible(false);
   }
@@ -573,8 +936,6 @@ export class GameScene extends Phaser.Scene implements GameApi {
     }
     this.placingKind = kind;
     this.clearSelection();
-    this.ghostIcon.setTexture(iconKey(kind));
-    this.ghostIcon.setScale(34 / Math.max(this.ghostIcon.width, this.ghostIcon.height));
     this.ghost.setVisible(true);
     const pointer = this.input.activePointer;
     this.ghostCell = this.pointerCell(pointer);
@@ -588,6 +949,31 @@ export class GameScene extends Phaser.Scene implements GameApi {
     this.ghost.setVisible(false);
     this.rangeGfx.clear();
     hud.setBuildActive(null);
+    this.input.setDefaultCursor('default');
+  }
+
+  private toggleSpellMode(spell: 'meteor' | 'reinforce' | null): void {
+    if (!spell) {
+      this.cancelSpell();
+      return;
+    }
+    const isMeteor = spell === 'meteor';
+    const cd = isMeteor ? this.engine.meteorCooldown : this.engine.reinforceCooldown;
+    if (cd > 0) {
+      hud.toast('Spell is on cooldown!');
+      return;
+    }
+
+    this.placingSpell = spell;
+    this.cancelBuild();
+    this.clearSelection();
+    hud.setSpellActive(spell);
+    this.input.setDefaultCursor('crosshair');
+  }
+
+  private cancelSpell(): void {
+    this.placingSpell = null;
+    hud.setSpellActive(null);
     this.input.setDefaultCursor('default');
   }
 
@@ -606,20 +992,40 @@ export class GameScene extends Phaser.Scene implements GameApi {
     const valid = this.engine.grid.canPlace(cell).ok && this.engine.gold >= cost;
     this.ghost.setPosition(cellCenter(cell.col), cellCenter(cell.row));
     this.ghostBase.clear();
-    this.ghostBase.fillStyle(valid ? 0x2e9e4f : 0xc0392b, 0.5);
+    this.ghostBase.fillStyle(valid ? 0x2e9e4f : 0xc0392b, 0.4);
     this.ghostBase.fillRoundedRect(-24, -24, 48, 48, 9);
-    this.ghostBase.lineStyle(2, valid ? 0x59d97f : 0xe06552, 0.9);
+    this.ghostBase.lineStyle(2, valid ? 0x59d97f : 0xe06552, 0.85);
     this.ghostBase.strokeRoundedRect(-24, -24, 48, 48, 9);
-    this.rangeGfx.clear();
-    this.drawRangeCircle(cell, TOWERS[kind].tiers[0].rangeCells, valid ? 0x59d97f : 0xe06552);
+    
+    // Draw the ghost tower base representation (Tier 1, alpha 0.7)
+    this.drawTowerBase(this.ghostBase, kind, 1, 0.7);
   }
 
-  private drawRangeCircle(cell: Cell, rangeCells: number, color: number): void {
+  private updateRangeCircle(): void {
+    this.rangeGfx.clear();
+    const pulse = 0.4 + Math.sin(this.time.now / 180) * 0.12;
+
+    if (this.placingKind) {
+      const kind = this.placingKind;
+      const cell = this.ghostCell;
+      const cost = TOWERS[kind].tiers[0].cost;
+      const valid = this.engine.grid.canPlace(cell).ok && this.engine.gold >= cost;
+      const color = valid ? 0x59d97f : 0xe06552;
+      this.drawRangeCircle(cell, TOWERS[kind].tiers[0].rangeCells, color, pulse);
+    } else if (this.selectedId !== null) {
+      const tower = this.engine.towers.find((t) => t.id === this.selectedId);
+      if (tower) {
+        this.drawRangeCircle(tower.cell, TOWERS[tower.kind].tiers[tower.tier - 1].rangeCells, 0x9fd6ff, pulse);
+      }
+    }
+  }
+
+  private drawRangeCircle(cell: Cell, rangeCells: number, color: number, strokeAlpha: number): void {
     const x = cellCenter(cell.col);
     const y = cellCenter(cell.row);
-    this.rangeGfx.fillStyle(color, 0.07);
+    this.rangeGfx.fillStyle(color, 0.05);
     this.rangeGfx.fillCircle(x, y, rangeCells * CELL_PX);
-    this.rangeGfx.lineStyle(2, color, 0.55);
+    this.rangeGfx.lineStyle(2.5, color, strokeAlpha);
     this.rangeGfx.strokeCircle(x, y, rangeCells * CELL_PX);
   }
 
@@ -636,9 +1042,26 @@ export class GameScene extends Phaser.Scene implements GameApi {
     if (this.ended) return;
     if (pointer.rightButtonDown()) {
       this.cancelBuild();
+      this.cancelSpell();
       return;
     }
     const cell = this.pointerCell(pointer);
+    if (this.placingSpell) {
+      const isMeteor = this.placingSpell === 'meteor';
+      if (isMeteor) {
+        this.hookCastMeteor(cell.col, cell.row);
+      } else {
+        const pathCells = this.engine.grid.pathFromSpawn();
+        const onPath = pathCells ? pathCells.some((c) => c.col === cell.col && c.row === cell.row) : false;
+        if (!onPath) {
+          hud.toast('Must place reinforcements on the path!');
+          return;
+        }
+        this.hookCastReinforce(cell.col, cell.row);
+      }
+      this.cancelSpell();
+      return;
+    }
     if (this.placingKind) {
       this.ghostCell = cell;
       const result = this.engine.placeTower(this.placingKind, cell);
@@ -676,15 +1099,12 @@ export class GameScene extends Phaser.Scene implements GameApi {
 
   private selectTower(tower: TowerState): void {
     this.selectedId = tower.id;
-    this.rangeGfx.clear();
-    this.drawRangeCircle(tower.cell, TOWERS[tower.kind].tiers[tower.tier - 1].rangeCells, 0x9fd6ff);
     hud.setSelection(this.selectionInfo(tower));
   }
 
   private clearSelection(): void {
     if (this.selectedId === null) return;
     this.selectedId = null;
-    if (!this.placingKind) this.rangeGfx.clear();
     hud.setSelection(null);
   }
 
@@ -726,6 +1146,7 @@ export class GameScene extends Phaser.Scene implements GameApi {
       paused: this.paused,
       canCallWave: preview !== null && !this.ended,
     });
+    hud.setSpellCooldowns(this.engine.meteorCooldown, this.engine.reinforceCooldown);
     if (this.selectedId !== null) {
       const tower = this.engine.towers.find((t) => t.id === this.selectedId);
       if (tower) hud.setSelection(this.selectionInfo(tower));
@@ -801,4 +1222,385 @@ export class GameScene extends Phaser.Scene implements GameApi {
     bridge.game = null;
     this.scene.start('menu');
   }
-}
+
+  hookWaveActive(): boolean {
+    return this.engine.waveActive;
+  }
+
+  hookCastMeteor(col: number, row: number): void {
+    this.engine.castMeteor(col, row);
+    this.refreshHud();
+  }
+
+  hookCastReinforce(col: number, row: number): void {
+    this.engine.castReinforce(col, row);
+    this.refreshHud();
+  }
+
+  private spawnMeteorVfx(col: number, row: number): void {
+    const tx = cellCenter(col);
+    const ty = cellCenter(row);
+
+    const maskGfx = this.add.graphics();
+    maskGfx.fillStyle(0xffffff);
+    maskGfx.fillCircle(0, 0, 48);
+    const mask = maskGfx.createGeometryMask();
+
+    // Spawn falling meteor sprite (scaled down from high-res generated meteor image)
+    const meteor = this.add.sprite(tx + 150, -100, 'meteor-projectile').setScale(0.24).setDepth(45);
+    meteor.setMask(mask);
+    
+    this.tweens.add({
+      targets: meteor,
+      x: tx,
+      y: ty,
+      duration: 600,
+      ease: 'Quad.easeIn',
+      onUpdate: () => {
+        // Align mask with the core meteor head in the generated image
+        maskGfx.setPosition(meteor.x - 16, meteor.y + 16);
+
+        // Spawn fiery particle trails
+        if (Math.random() < 0.8) {
+          const size = Phaser.Math.Between(6, 12);
+          const color = Phaser.Math.RND.pick([0xff3d00, 0xff7c00, 0xffd100]);
+          const px = meteor.x + Phaser.Math.Between(-12, 12);
+          const py = meteor.y + Phaser.Math.Between(-12, 12);
+          const trail = this.add.circle(px, py, size, color, 0.8);
+          trail.setDepth(44);
+
+          this.tweens.add({
+            targets: trail,
+            scale: 0.1,
+            alpha: 0,
+            x: px + 25, // trail particles move backwards along flight path
+            y: py - 25,
+            duration: 260,
+            onComplete: () => trail.destroy()
+          });
+        }
+      },
+      onComplete: () => {
+        meteor.destroy();
+        maskGfx.destroy();
+        
+        // Large explosion ring/splash animation - use burn animation for meteor impact
+        const sprite = this.add.sprite(tx, ty, vfxFrameKey('burn', vfxFirstFrame('burn')));
+        sprite.setTint(0xff3d00);
+        sprite.setScale(3.0);
+        sprite.setDepth(46);
+        sprite.play(vfxAnimKey('burn'));
+        sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => sprite.destroy());
+
+        // Screen shake
+        this.cameras.main.shake(200, 0.008);
+
+        // Spawn embers
+        this.spawnMeteorImpactEmbers(tx, ty);
+      }
+    });
+  }
+
+  private spawnMeteorImpactEmbers(x: number, y: number): void {
+    for (let i = 0; i < 15; i++) {
+      const p = this.add.sprite(x, y, 'particle').setTint(0xff7043).setScale(Phaser.Math.FloatBetween(1.5, 3.5)).setDepth(47);
+      const angle = Math.random() * Math.PI * 2;
+      const speed = Phaser.Math.Between(100, 220);
+      const vx = Math.cos(angle) * speed;
+      const vy = Math.sin(angle) * speed;
+
+      this.tweens.add({
+        targets: p,
+        x: x + vx * 0.5,
+        y: y + vy * 0.5 - 50, // drift up
+        scale: 0,
+        alpha: 0,
+        duration: 500 + Math.random() * 300,
+        onComplete: () => p.destroy()
+      });
+    }
+  }
+
+  private spawnBlockadeView(id: number, col: number, row: number): void {
+    const x = cellCenter(col);
+    const y = cellCenter(row);
+
+    const blockadeGfx = this.add.graphics();
+    blockadeGfx.fillStyle(0x795548, 1); // brown wood color
+    blockadeGfx.fillRect(-18, -12, 36, 24);
+    blockadeGfx.lineStyle(3, 0x3e2723, 1); // dark border
+    blockadeGfx.strokeRect(-18, -12, 36, 24);
+    
+    // cross iron brackets
+    blockadeGfx.lineStyle(2, 0xb0bec5, 1);
+    blockadeGfx.beginPath();
+    blockadeGfx.moveTo(-18, -12);
+    blockadeGfx.lineTo(18, 12);
+    blockadeGfx.moveTo(18, -12);
+    blockadeGfx.lineTo(-18, 12);
+    blockadeGfx.strokePath();
+
+    const hpBar = this.add.graphics();
+    this.drawBlockadeHpBar(hpBar, 200, 200);
+
+    const container = this.add.container(x, y, [blockadeGfx, hpBar]);
+    container.setDepth(11 + y * 0.01);
+
+    this.blockadeViews.set(id, { container, hpBar });
+  }
+
+  private drawBlockadeHpBar(graphics: Phaser.GameObjects.Graphics, hp: number, maxHp: number): void {
+    graphics.clear();
+    if (hp <= 0) return;
+    const width = 30;
+    const x = -width / 2;
+    const y = -22;
+    const ratio = Phaser.Math.Clamp(hp / maxHp, 0, 1);
+
+    graphics.fillStyle(0x10141b, 0.85);
+    graphics.fillRect(x - 1, y - 1, width + 2, 5);
+
+    const color = Phaser.Display.Color.HSVToRGB(ratio * 0.33, 0.8, 0.85) as Phaser.Display.Color;
+    graphics.fillStyle(color.color, 1);
+    graphics.fillRect(x, y, width * ratio, 3);
+  }
+
+  private updateBlockadeHp(id: number, hp: number): void {
+    const view = this.blockadeViews.get(id);
+    if (view) {
+      this.drawBlockadeHpBar(view.hpBar, hp, 200);
+    }
+  }
+
+  private destroyBlockadeView(id: number): void {
+    const view = this.blockadeViews.get(id);
+    if (view) {
+      const x = view.container.x;
+      const y = view.container.y;
+
+      // splinter burst
+      for (let i = 0; i < 8; i++) {
+        const p = this.add.sprite(x, y, 'particle').setTint(0x8d6e63).setScale(Phaser.Math.FloatBetween(1, 2.5)).setDepth(45);
+        const angle = Math.random() * Math.PI * 2;
+        const dist = Phaser.Math.Between(20, 50);
+        this.tweens.add({
+          targets: p,
+          x: x + Math.cos(angle) * dist,
+          y: y + Math.sin(angle) * dist + 15, // fall down
+          scale: 0,
+          alpha: 0,
+          duration: 350,
+          onComplete: () => p.destroy()
+        });
+      }
+
+      view.container.destroy();
+      this.blockadeViews.delete(id);
+    }
+  }
+
+  private syncLavaPools(): void {
+    const livePools = new Set(this.engine.lavaPools.map((p) => p.id));
+
+    // Clean up expired pools
+    for (const [id, view] of this.lavaPoolViews) {
+      if (!livePools.has(id)) {
+        view.gfx.destroy();
+        this.lavaPoolViews.delete(id);
+      }
+    }
+
+    // Add/update pools
+    for (const pool of this.engine.lavaPools) {
+      if (!this.lavaPoolViews.has(pool.id)) {
+        const x = cellCenter(pool.col);
+        const y = cellCenter(pool.row);
+
+        const gfx = this.add.graphics();
+        gfx.fillStyle(0xff3d00, 0.4);
+        gfx.fillCircle(x, y, 20);
+        gfx.lineStyle(2, 0xff7043, 0.8);
+        gfx.strokeCircle(x, y, 20);
+        gfx.setDepth(3); // ground overlay
+
+        // pulse effect
+        this.tweens.add({
+          targets: gfx,
+          alpha: 0.15,
+          scaleX: 1.15,
+          scaleY: 1.15,
+          duration: 600,
+          yoyo: true,
+          repeat: -1
+        });
+
+        this.lavaPoolViews.set(pool.id, { gfx, col: pool.col, row: pool.row });
+      }
+    }
+  }
+
+  private syncStatusEffects(): void {
+    const now = this.engine.elapsedMs;
+
+    // 1. Ice block stuns on frozen enemies
+    const aliveEnemies = new Set(this.engine.enemies.map((e) => e.id));
+    for (const [id, gfx] of this.frozenIceBlocks) {
+      if (!aliveEnemies.has(id)) {
+        gfx.destroy();
+        this.frozenIceBlocks.delete(id);
+      }
+    }
+
+    for (const e of this.engine.enemies) {
+      const isFrozen = e.frozenUntilMs > now;
+      const view = this.enemyViews.get(e.id);
+      if (view && isFrozen) {
+        if (!this.frozenIceBlocks.has(e.id)) {
+          const gfx = this.add.graphics();
+          gfx.fillStyle(0x00e5ff, 0.35); // translucent ice blue
+          gfx.fillRect(-14, -14, 28, 28);
+          gfx.lineStyle(2, 0xffffff, 0.7); // frosty border
+          gfx.strokeRect(-14, -14, 28, 28);
+          gfx.setDepth(21 + view.sprite.y * 0.01);
+          this.frozenIceBlocks.set(e.id, gfx);
+        }
+        const gfx = this.frozenIceBlocks.get(e.id);
+        if (gfx) {
+          gfx.setPosition(view.sprite.x, view.sprite.y);
+        }
+      } else {
+        const gfx = this.frozenIceBlocks.get(e.id);
+        if (gfx) {
+          gfx.destroy();
+          this.frozenIceBlocks.delete(e.id);
+        }
+      }
+    }
+
+    // 2. Trapper disabled nets on towers
+    const aliveTowers = new Set(this.engine.towers.map((t) => t.id));
+    for (const [id, gfx] of this.disabledTowerNets) {
+      if (!aliveTowers.has(id)) {
+        gfx.destroy();
+        this.disabledTowerNets.delete(id);
+      }
+    }
+
+    for (const t of this.engine.towers) {
+      const isDisabled = t.disabledUntilMs > now;
+      const view = this.towerViews.get(t.id);
+      if (view && isDisabled) {
+        if (!this.disabledTowerNets.has(t.id)) {
+          const gfx = this.add.graphics();
+          const tx = cellCenter(t.cell.col);
+          const ty = cellCenter(t.cell.row);
+          gfx.setPosition(tx, ty);
+          gfx.setDepth(21); // draw on top of towers and elements!
+
+          // 1. Spiked Bear Trap clamping the base:
+          gfx.lineStyle(3, 0x546e7a, 1); // steel color
+          gfx.strokeEllipse(0, 12, 17, 5);
+
+          // Small spikes on the jaws
+          gfx.fillStyle(0x37474f, 1);
+          gfx.beginPath();
+          gfx.moveTo(-15, 12); gfx.lineTo(-12, 6); gfx.lineTo(-9, 12);
+          gfx.moveTo(9, 12); gfx.lineTo(12, 6); gfx.lineTo(15, 12);
+          gfx.closePath();
+          gfx.fill();
+
+          // 2. Heavy ropes wrapping the crystal zone:
+          gfx.lineStyle(2.2, 0x8d6e63, 0.95); // brown rope
+          gfx.beginPath();
+          gfx.moveTo(-14, -10); gfx.lineTo(14, -32);
+          gfx.moveTo(14, -10); gfx.lineTo(-14, -32);
+          gfx.moveTo(-16, -20); gfx.lineTo(16, -20);
+          gfx.closePath();
+          gfx.stroke();
+
+          // 3. Purple disabling ring aura
+          gfx.lineStyle(2, 0xe040fb, 0.85);
+          gfx.strokeCircle(0, -26, 13);
+
+          this.disabledTowerNets.set(t.id, gfx);
+        }
+      } else {
+        const gfx = this.disabledTowerNets.get(t.id);
+        if (gfx) {
+          gfx.destroy();
+          this.disabledTowerNets.delete(t.id);
+        }
+      }
+    }
+  }
+
+  private spawnHealPulseVfx(col: number, row: number): void {
+      const x = cellCenter(col);
+      const y = cellCenter(row);
+      const gfx = this.add.graphics();
+      gfx.lineStyle(3, 0x00e676, 1); // bright green
+      gfx.strokeCircle(x, y, 10);
+      gfx.setDepth(22);
+
+      this.tweens.add({
+        targets: gfx,
+        scaleX: 3.5,
+        scaleY: 3.5,
+        alpha: 0,
+        duration: 500,
+        onComplete: () => gfx.destroy()
+      });
+    }
+
+    private spawnTowerDisabledVfx(towerId: number): void {
+      const view = this.towerViews.get(towerId);
+      if (!view) return;
+
+      // Create purple net/spark effect at tower position
+      const x = cellCenter(view.cell.col);
+      const y = cellCenter(view.cell.row);
+
+      const gfx = this.add.graphics();
+      gfx.lineStyle(3, 0xe040fb, 1); // glowing purple
+    
+      // Draw expanding net pattern
+      for (let i = 0; i < 8; i++) {
+        const angle = (i * Math.PI) / 4;
+        gfx.lineBetween(
+          Math.cos(angle) * 8, Math.sin(angle) * 8,
+          Math.cos(angle) * 20, Math.sin(angle) * 20
+        );
+      }
+      gfx.strokeCircle(0, 0, 14);
+      gfx.strokeCircle(0, 0, 22);
+      gfx.setPosition(x, y);
+      gfx.setDepth(16);
+
+      // Animate: pulse and fade
+      this.tweens.add({
+        targets: gfx,
+        scaleX: 1.5,
+        scaleY: 1.5,
+        alpha: 0,
+        duration: 600,
+        ease: 'Cubic.easeOut',
+        onComplete: () => gfx.destroy()
+      });
+
+      // Also add particle sparks
+      for (let i = 0; i < 8; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = Phaser.Math.Between(40, 80);
+        const p = this.add.sprite(x, y, 'particle').setTint(0xe040fb).setScale(Phaser.Math.FloatBetween(1, 2)).setDepth(17);
+        this.tweens.add({
+          targets: p,
+          x: x + Math.cos(angle) * speed,
+          y: y + Math.sin(angle) * speed,
+          scale: 0,
+          alpha: 0,
+          duration: 400,
+          onComplete: () => p.destroy()
+        });
+      }
+    }
+  }

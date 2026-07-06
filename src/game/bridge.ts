@@ -10,6 +10,7 @@ export interface GameApi {
   hookGold(): number;
   hookLives(): number;
   hookWave(): { current: number; total: number };
+  hookWaveActive(): boolean;
   hookEnemies(): { kind: string; hp: number }[];
   hookTowers(): { id: number; kind: string; tier: number; col: number; row: number }[];
   hookPlaceTower(kind: TowerKind, col: number, row: number): PlacementResult;
@@ -18,6 +19,8 @@ export interface GameApi {
   hookCallNextWave(): void;
   hookSetSpeed(mult: number): void;
   hookBackToMenu(): void;
+  hookCastMeteor(col: number, row: number): void;
+  hookCastReinforce(col: number, row: number): void;
 }
 
 interface TidefireHook {
@@ -26,6 +29,7 @@ interface TidefireHook {
   gold(): number;
   lives(): number;
   wave(): { current: number; total: number };
+  waveActive(): boolean;
   enemies(): { kind: string; hp: number }[];
   towers(): { id: number; kind: string; tier: number; col: number; row: number }[];
   placeTower(kind: string, col: number, row: number): PlacementResult;
@@ -34,6 +38,8 @@ interface TidefireHook {
   callNextWave(): void;
   setSpeed(mult: number): void;
   backToMenu(): void;
+  castMeteor(col: number, row: number): void;
+  castReinforce(col: number, row: number): void;
 }
 
 export const bridge = {
@@ -52,6 +58,7 @@ export function installHook(): void {
     gold: () => bridge.game?.hookGold() ?? 0,
     lives: () => bridge.game?.hookLives() ?? 0,
     wave: () => bridge.game?.hookWave() ?? { current: 0, total: 0 },
+    waveActive: () => bridge.game?.hookWaveActive() ?? false,
     enemies: () => bridge.game?.hookEnemies() ?? [],
     towers: () => bridge.game?.hookTowers() ?? [],
     placeTower: (kind, col, row) =>
@@ -68,6 +75,12 @@ export function installHook(): void {
     },
     backToMenu: () => {
       bridge.game?.hookBackToMenu();
+    },
+    castMeteor: (col, row) => {
+      bridge.game?.hookCastMeteor(col, row);
+    },
+    castReinforce: (col, row) => {
+      bridge.game?.hookCastReinforce(col, row);
     },
   };
   (window as unknown as { __tidefire: TidefireHook }).__tidefire = hook;

@@ -87,7 +87,7 @@ fx "$SRC/towers/slash/effects/slash6"  "slash-3"
 echo "terrain"
 mkdir -p "$OUT/terrain"
 T="$SRC/terrain/poison-swamp/PNG"
-for n in 01 02 03 05 09 13 21 33 45; do
+for n in 01 03 07 09 10 12 14 16 18 20 22 23 24 26 43 52; do
   copy_one "$T/Top-Down Poisonous Swamp_Ground $n.png" "$OUT/terrain/ground-$n.png" 64
 done
 

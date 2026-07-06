@@ -46,8 +46,8 @@ describe('map definitions', () => {
     },
   );
 
-  it('wave counts are 10 / 12 / 15 with bosses on every 5th wave', () => {
-    expect(MAPS.map((m) => m.waves.length)).toEqual([10, 12, 15]);
+  it('wave counts are 15 / 15 / 20 with bosses on every 5th wave', () => {
+    expect(MAPS.map((m) => m.waves.length)).toEqual([15, 15, 20]);
     const cycle = ['boss-giant', 'boss-viking', 'boss-caveman'];
     for (const map of MAPS) {
       map.waves.forEach((wave, i) => {

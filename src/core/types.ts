@@ -11,15 +11,41 @@ export const CELL_PX = 64;
 export type TowerKind = 'fire' | 'water' | 'slash';
 export type TargetPriority = 'first' | 'last' | 'strongest';
 
+// Damage types for elemental affinity system
+export type DamageType = 'physical' | 'fire' | 'water' | 'magic';
+
+// Elemental damage multipliers: [enemyKind][damageType] -> multiplier
+// e.g., armored: physical 0.25, fire 1.5, water 1.0
+export type ElementalMultipliers = Partial<Record<DamageType, number>>;
+
 export type EnemyKind =
   | 'goblin-male'
   | 'goblin-female'
   | 'goblin-chief'
+  | 'flying-goblin'      // Vulture Rider - flies straight to outpost
+  | 'goblin-shaman'      // Healer - heals nearby enemies
+  | 'armored-crusader'   // Physical shield - resistant to physical, weak to magic
+  | 'goblin-trapper'     // Tower disabler - throws nets
   | 'boss-giant'
   | 'boss-viking'
   | 'boss-caveman';
 
 export const BOSS_KINDS: EnemyKind[] = ['boss-giant', 'boss-viking', 'boss-caveman'];
+export const SPECIAL_ENEMY_KINDS: EnemyKind[] = ['flying-goblin', 'goblin-shaman', 'armored-crusader', 'goblin-trapper'];
+
+// Elemental multipliers per enemy kind
+export const ELEMENTAL_MULTIPLIERS: Record<EnemyKind, ElementalMultipliers> = {
+  'goblin-male': {},
+  'goblin-female': {},
+  'goblin-chief': {},
+  'flying-goblin': { physical: 0, fire: 1, water: 1, magic: 1 }, // Immune to physical/slash
+  'goblin-shaman': {},
+  'armored-crusader': { physical: 0.25, fire: 1.5, water: 1.5, magic: 1.5 }, // Weak to magic (fire/water)
+  'goblin-trapper': {},
+  'boss-giant': { physical: 1, fire: 1, water: 1, magic: 1 },
+  'boss-viking': { physical: 1, fire: 1, water: 1, magic: 1 },
+  'boss-caveman': { physical: 1, fire: 1, water: 1, magic: 1 },
+};
 
 export interface TowerTierStats {
   /** gold to buy (tier 1) or upgrade into this tier */
@@ -59,6 +85,10 @@ export interface EnemyDef {
   mixWeight: number;
   /** approximate point cost against a wave's budget */
   budgetCost: number;
+  flying?: boolean;
+  armored?: boolean;
+  healer?: boolean;
+  trapper?: boolean;
 }
 
 export interface WaveDef {
@@ -123,6 +153,20 @@ export interface EnemyState {
   burnDps: number;
   dead: boolean;
   leaked: boolean;
+  frozenUntilMs: number;
+  enrageTriggered: boolean;
+  activeSpells: { meteorCooldownMs: number; reinforceCooldownMs: number };
+  /** flying enemies ignore ground pathing and towers' range check */
+  flying?: boolean;
+  /** armored enemies have a damage shield that absorbs physical damage first */
+  shield?: number;
+  maxShield?: number;
+  /** healer enemies can heal nearby allies */
+  healer?: boolean;
+  healCooldownMs?: number;
+  /** trapper enemies can disable towers */
+  trapper?: boolean;
+  trapCooldownMs?: number;
 }
 
 export interface TowerState {
@@ -134,4 +178,22 @@ export interface TowerState {
   cooldownRemainingMs: number;
   /** total gold spent on this tower (for sell refunds) */
   invested: number;
+  disabledUntilMs: number;
 }
+
+export interface LavaPoolState {
+  id: number;
+  col: number;
+  row: number;
+  expiresAtMs: number;
+  damagePerSec: number;
+}
+
+export interface BlockadeState {
+  id: number;
+  col: number;
+  row: number;
+  hp: number;
+  maxHp: number;
+}
+

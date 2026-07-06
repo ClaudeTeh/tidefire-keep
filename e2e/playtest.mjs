@@ -120,16 +120,23 @@ try {
   await tf('setSpeed(8)');
   const runWaveToClear = async () => {
     await page.evaluate(() => window.__tidefire.callNextWave());
-    let idle = 0;
-    for (let i = 0; i < 120 && idle < 3; i++) {
-      await page.waitForTimeout(250);
-      idle = (await tf('enemies()')).length === 0 ? idle + 1 : 0;
+    // Wait for the wave to activate
+    for (let i = 0; i < 20; i++) {
+      if (await tf('waveActive()')) break;
+      await page.waitForTimeout(50);
+    }
+    // Wait for the wave to finish/clear
+    for (let i = 0; i < 300; i++) {
+      if (!(await tf('waveActive()'))) break;
+      await page.waitForTimeout(100);
     }
   };
   const rFire = await tf(`placeTower('fire', 6, 4)`);
   check(rFire.ok, 'fire tower placed');
   await runWaveToClear(); // wave 1 income
+  console.log('GOLD BEFORE WATER:', await tf('gold()'));
   const rWater = await tf(`placeTower('water', 7, 4)`);
+  console.log('rWater result:', rWater);
   check(rWater.ok, 'water tower placed');
   check((await tf('towers()')).length === 3, 'three towers active');
 
@@ -193,6 +200,16 @@ try {
   }
   check((await tf('phase()')) === 'lost', 'undefended map 2 is lost');
   await page.screenshot({ path: ART + '04-defeat.png' });
+
+  // ---------- map 3 loads and renders ----------
+  console.log('map 3 smoke');
+  await page.getByTestId('back-to-menu').click();
+  await waitPhase('menu');
+  await page.getByTestId('map-3').click();
+  await waitPhase('playing');
+  check((await tf('gold()')) > 0, 'map 3 started with gold');
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: ART + '05-map3.png' });
 
   // ---------- console noise ----------
   check(consoleErrors.length === 0, `zero console/page errors${consoleErrors.length ? ':\n    ' + consoleErrors.slice(0, 5).join('\n    ') : ''}`);
